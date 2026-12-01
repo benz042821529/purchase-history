@@ -373,11 +373,59 @@ def fetch_avatars(uids):
     return out
 
 
+GROUP_ID        = 1058733592   # TangsanSoulland
+GROUP_TTL       = 10 * 60      # จำสถานะสมาชิกกลุ่มรายคน 10 นาที
+GROUP_MISS_TTL  = 60
+
+
+def _group_status_one(uid):
+    """True = อยู่กลุ่ม TangsanSoulland / False = ไม่อยู่ / None = ถามไม่ได้ (429/เน็ต)"""
+    try:
+        d = roblox_public(f"https://groups.roblox.com/v2/users/{uid}/groups/roles")
+    except Exception as e:
+        print(f"[group {uid}] {e}")
+        return None
+    for g in d.get("data", []):
+        if (g.get("group") or {}).get("id") == GROUP_ID:
+            return True
+    return False
+
+
+def fetch_group_status(uids):
+    """(2026-12-01) สถานะเข้ากลุ่มของผู้เล่นแต่ละคน -> {userId: True/False} (คนที่ถามไม่ได้จะไม่อยู่ในผล)"""
+    out, need = {}, []
+    for u in dict.fromkeys(uids):
+        if not u:
+            continue
+        v = cache_get(("group", u), GROUP_TTL)
+        if v is not None:
+            out[u] = v
+        elif cache_get(("groupmiss", u), GROUP_MISS_TTL) is None:
+            need.append(u)
+    if need:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for u, v in zip(need, ex.map(_group_status_one, need)):
+                if v is None:
+                    cache_set(("groupmiss", u), True)
+                else:
+                    out[u] = v
+                    cache_set(("group", u), v)
+    return out
+
+
 def attach_avatars(rows):
-    """ใส่ b["avatar"] ให้ทุกแถว (ใช้ cache รายคน) -- เรียกทุกครั้งที่ส่งข้อมูล แม้ตารางจะมาจาก cache ก็ตาม คนที่รูปหายรอบก่อนจะถูกเติมให้"""
-    avatars = fetch_avatars([b.get("userId") for b in rows if b.get("userId")])
+    """ใส่ b["avatar"] ให้ทุกแถว (ใช้ cache รายคน) -- เรียกทุกครั้งที่ส่งข้อมูล แม้ตารางจะมาจาก cache ก็ตาม คนที่รูปหายรอบก่อนจะถูกเติมให้
+    (2026-12-01) + b["inGroup"] = อยู่กลุ่ม TangsanSoulland ไหม (True/False/None = ยังไม่รู้)"""
+    uids = [b.get("userId") for b in rows if b.get("userId")]
+    avatars = fetch_avatars(uids)
+    try:
+        groups = fetch_group_status(uids)
+    except Exception as e:
+        print(f"[group status] {e}")
+        groups = {}
     for b in rows:
         b["avatar"] = avatars.get(b.get("userId"), "")
+        b["inGroup"] = groups.get(b.get("userId"))
     return rows
 
 
@@ -1481,13 +1529,19 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .rank{color:#bbb;font-weight:700;font-size:13px}
 .name-cell{color:#1a1a2e;font-weight:700}
 .uid-cell{color:#aaa;font-size:11px;margin-top:2px}
+.grp{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle}
+.grp.in{background:#e3f6ec;color:#1e9e5a}
+.grp.out{background:#fdeaea;color:#d04545}
 .money{color:#f59e0b;font-weight:700}
 .comm{color:#22c55e;font-weight:700}
-.buyerpay{color:#ef4444;font-weight:700}
-.ownerpay{color:#7c3aed;font-weight:700}
-#sBuyerTotal,#dBuyerPay{color:#ef4444}
-#dOwnerPay{color:#7c3aed}
-#sCommTotal,#dCommTotal{color:#22c55e}
+.buyerpay{color:#e0457b;font-weight:700}
+.ownerpay{color:#d97a00;font-weight:700}
+/* (2026-11-25) สีการ์ดสรุปตรงกับป้ายในเกม: ม่วง=คน · ชมพู=คนซื้อ 25% · ส้ม=เจ้าของแมพ 15% · เขียว=รวม 40% · ฟ้า=ยอดซื้อ */
+#sPeople{color:#6b4fa3}
+#sBuyerTotal,#dBuyerPay{color:#e0457b}
+#sOwnerTotal,#dOwnerPay{color:#d97a00}
+#sCommTotal,#dCommTotal{color:#1e9e5a}
+#sSpentTotal{color:#2f6fd6}
 .item-name{color:#1a1a2e;font-weight:600}
 .price{color:#f59e0b;font-weight:700}
 .badge{display:inline-block;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700}
@@ -1552,10 +1606,11 @@ input[type=text]::placeholder{color:#bbb}
     </div>
   </div>
   <div class="stats" id="listStats" style="display:none">
-    <div class="stat"><div class="val" id="sPeople">0</div><div class="lbl">คนที่ซื้อ</div></div>
-    <div class="stat"><div class="val" id="sBuyerTotal">0</div><div class="lbl">คนซื้อได้รวม 25% (Robux)</div></div>
-    <div class="stat"><div class="val" id="sCommTotal">0</div><div class="lbl">ค่าคอมรวม 40% (Robux)</div></div>
-    <div class="stat"><div class="val" id="sSpentTotal">0</div><div class="lbl">ยอดซื้อรวมทั้งหมด (ไม่หักค่าคอม)</div></div>
+    <div class="stat"><div class="val" id="sPeople">0</div><div class="lbl" id="lPeople">คนที่ซื้อ</div></div>
+    <div class="stat"><div class="val" id="sBuyerTotal">0</div><div class="lbl" id="lBuyerTotal">คนซื้อได้รวม 25% (Robux)</div></div>
+    <div class="stat"><div class="val" id="sOwnerTotal">0</div><div class="lbl" id="lOwnerTotal">เจ้าของแมพได้รวม 15% (Robux)</div></div>
+    <div class="stat"><div class="val" id="sCommTotal">0</div><div class="lbl" id="lCommTotal">ค่าคอมรวม 40% (Robux)</div></div>
+    <div class="stat"><div class="val" id="sSpentTotal">0</div><div class="lbl" id="lSpentTotal">ยอดซื้อรวมทั้งหมด (ไม่หักค่าคอม)</div></div>
   </div>
   <div class="tbl-wrap">
     <table id="listTbl" style="display:none">
@@ -1655,7 +1710,7 @@ function rowHtml(b,i){
     return `<tr class="clickable${isSettled(b)?' settled':''}" onclick="openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">
       <td class="rank">${i+1}</td>
       <td><img class="thumb" src="${b.avatar||BLANK_PX}" onerror="this.onerror=null;this.src=BLANK_PX"></td>
-      <td><div class="name-cell">${name}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div></td>
+      <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div></td>
       <td class="money">${fmtR(b.totalSpent)}</td>
       <td>${fmtR(b.commissionBase)}</td>
       <td class="buyerpay">${fmtR(buyerPay)}</td>
@@ -1739,15 +1794,20 @@ async function loadList(){
     const data=await res.json()
     if(!res.ok){status.className='status err';status.textContent='Error: '+(data.message||res.status);return}
     const rows=data.buyers||[]
-    document.querySelector('#listStats .lbl').textContent=data.ranged?'คนที่ซื้อในช่วงนี้':'คนที่เคยซื้อ'
-    document.querySelectorAll('#listStats .lbl')[1].textContent=(data.ranged?'คนซื้อได้รวม 25% ในช่วงนี้':'คนซื้อได้รวม 25% ทั้งหมด')+' (Robux)'
-    document.querySelectorAll('#listStats .lbl')[2].textContent=(data.ranged?'ค่าคอมรวม 40% ในช่วงนี้':'ค่าคอมรวม 40% ทั้งหมด')+' (Robux)'
-    document.querySelectorAll('#listStats .lbl')[3].textContent=(data.ranged?'ยอดซื้อรวมในช่วงนี้':'ยอดซื้อรวมทั้งหมด')+' (ไม่หักค่าคอม)'
+    document.getElementById('lPeople').textContent=data.ranged?'คนที่ซื้อในช่วงนี้':'คนที่เคยซื้อ'
+    document.getElementById('lBuyerTotal').textContent=(data.ranged?'คนซื้อได้รวม 25% ในช่วงนี้':'คนซื้อได้รวม 25% ทั้งหมด')+' (Robux)'
+    document.getElementById('lOwnerTotal').textContent=(data.ranged?'เจ้าของแมพได้รวม 15% ในช่วงนี้':'เจ้าของแมพได้รวม 15% ทั้งหมด')+' (Robux)'
+    document.getElementById('lCommTotal').textContent=(data.ranged?'ค่าคอมรวม 40% ในช่วงนี้':'ค่าคอมรวม 40% ทั้งหมด')+' (Robux)'
+    document.getElementById('lSpentTotal').textContent=(data.ranged?'ยอดซื้อรวมในช่วงนี้':'ยอดซื้อรวมทั้งหมด')+' (ไม่หักค่าคอม)'
     if(!rows.length){status.className='status';status.textContent=data.ranged?'ไม่มีใครซื้อในช่วงวันที่นี้':'ยังไม่มีข้อมูลการซื้อ';return}
     status.textContent=''
     document.getElementById('sPeople').textContent=rows.length.toLocaleString()
-    document.getElementById('sBuyerTotal').textContent=fmtR(rows.reduce((s,b)=>{const pay=b.commissionPay!=null?b.commissionPay:(b.commissionBase||0)*COMMISSION_RATE;return s+(b.buyerPay!=null?b.buyerPay:splitComm(pay).buyer)},0))
-    document.getElementById('sCommTotal').textContent=fmtR(rows.reduce((s,b)=>s+(b.commissionPay!=null?b.commissionPay:(b.commissionBase||0)*COMMISSION_RATE),0))
+    // (2026-11-25) + ยอดเจ้าของแมพรวม = ค่าคอมรวม − ส่วนคนซื้อรวม (ต่อคน ไม่คิดแยกรอบ กันปัดเศษคลาด) · สีการ์ดตรงกับป้ายในเกม
+    const _comm=rows.reduce((s,b)=>s+(b.commissionPay!=null?b.commissionPay:(b.commissionBase||0)*COMMISSION_RATE),0)
+    const _buyer=rows.reduce((s,b)=>{const pay=b.commissionPay!=null?b.commissionPay:(b.commissionBase||0)*COMMISSION_RATE;return s+(b.buyerPay!=null?b.buyerPay:splitComm(pay).buyer)},0)
+    document.getElementById('sBuyerTotal').textContent=fmtR(_buyer)
+    document.getElementById('sOwnerTotal').textContent=fmtR(_comm-_buyer)
+    document.getElementById('sCommTotal').textContent=fmtR(_comm)
     document.getElementById('sSpentTotal').textContent=fmtR(rows.reduce((s,b)=>s+(b.totalSpent||0),0))
     document.getElementById('listStats').style.display='flex'
     _listRows=rows

@@ -1532,16 +1532,29 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .grp{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle}
 .grp.in{background:#e3f6ec;color:#1e9e5a}
 .grp.out{background:#fdeaea;color:#d04545}
-.money{color:#f59e0b;font-weight:700}
-.comm{color:#22c55e;font-weight:700}
+.money{color:#2f6fd6;font-weight:700}
+.comm{color:#1e9e5a;font-weight:700}
+.base{color:#64748b;font-weight:700}
 .buyerpay{color:#e0457b;font-weight:700}
 .ownerpay{color:#d97a00;font-weight:700}
 /* (2026-11-25) สีการ์ดสรุปตรงกับป้ายในเกม: ม่วง=คน · ชมพู=คนซื้อ 25% · ส้ม=เจ้าของแมพ 15% · เขียว=รวม 40% · ฟ้า=ยอดซื้อ */
 #sPeople{color:#6b4fa3}
 #sBuyerTotal,#dBuyerPay{color:#e0457b}
+/* (2026-12-01) ค้างจ่ายลูกค้า + การ์ดคนซื้อได้ 25% ให้เด่น: ป้ายชมพูกระพริบเรืองแสง */
+@keyframes owedPulse{0%,100%{box-shadow:0 0 0 0 rgba(224,69,123,.55);background:#ffe3ee}50%{box-shadow:0 0 0 6px rgba(224,69,123,0);background:#ffc2d9}}
+@keyframes statPulse{0%,100%{box-shadow:0 0 0 0 rgba(224,69,123,.45);border-color:#e0457b}50%{box-shadow:0 0 0 9px rgba(224,69,123,0);border-color:#ff9cc0}}
+.owed{display:inline-block;padding:4px 11px;border-radius:999px;background:#ffe3ee;color:#d6336c;font-weight:800;white-space:nowrap;animation:owedPulse 1.4s ease-in-out infinite}
+.stat.hot{border:2px solid #e0457b;background:#fff5f9;animation:statPulse 1.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.owed,.stat.hot{animation:none}}
 #sOwnerTotal,#dOwnerPay{color:#d97a00}
 #sCommTotal,#dCommTotal{color:#1e9e5a}
-#sSpentTotal{color:#2f6fd6}
+#sSpentTotal,#dSpent{color:#2f6fd6}
+#dCommBase{color:#64748b}
+#dItems,#dAssets,#dBundles{color:#6b4fa3}
+/* (2026-12-01) หัวคอลัมน์สีเดียวกับตัวเลขในคอลัมน์ (เจ้าของบอกว่าหัวข้อกับสีไม่ตรงกัน งง) */
+th.h-spent{color:#2f6fd6!important}th.h-base{color:#64748b!important}th.h-buyer,th.h-owed{color:#e0457b!important}th.h-comm{color:#1e9e5a!important}th.h-count{color:#6b4fa3!important}
+th[class^=h-]::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:middle}
+#detailTbl .price{color:#2f6fd6}
 .item-name{color:#1a1a2e;font-weight:600}
 .price{color:#f59e0b;font-weight:700}
 .badge{display:inline-block;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700}
@@ -1614,7 +1627,7 @@ input[type=text]::placeholder{color:#bbb}
   </div>
   <div class="tbl-wrap">
     <table id="listTbl" style="display:none">
-      <thead><tr><th>#</th><th style="width:52px"></th><th>ผู้เล่น</th><th>ยอดซื้อรวม</th><th>ฐานค่าคอม</th><th>คนซื้อได้ 25%</th><th>ค้างจ่ายลูกค้า 25%<br><span style="text-transform:none">(หลังวันตัดยอด → วันนี้)</span></th><th>รวม 40%</th><th>จำนวนครั้ง</th><th>ซื้อล่าสุด</th><th>ตัดยอดล่าสุด</th></tr></thead>
+      <thead><tr><th>#</th><th style="width:52px"></th><th>ผู้เล่น</th><th class="h-spent">ยอดซื้อรวม</th><th class="h-base">ฐานค่าคอม</th><th class="h-buyer">คนซื้อได้ 25%</th><th class="h-owed">ค้างจ่ายลูกค้า 25%<br><span style="text-transform:none">(หลังวันตัดยอด → วันนี้)</span></th><th class="h-comm">รวม 40%</th><th class="h-count">จำนวนครั้ง</th><th>ซื้อล่าสุด</th><th>ตัดยอดล่าสุด</th></tr></thead>
       <tbody id="listBody"></tbody>
     </table>
   </div>
@@ -1648,7 +1661,7 @@ input[type=text]::placeholder{color:#bbb}
   </div>
   <div class="tbl-wrap">
     <table id="detailTbl">
-      <thead><tr><th style="width:60px"></th><th>สินค้า</th><th>ผู้สร้าง</th><th>ราคา</th><th>ประเภท</th><th>นับค่าคอม</th><th>วันที่</th><th>เวลา</th></tr></thead>
+      <thead><tr><th style="width:60px"></th><th>สินค้า</th><th>ผู้สร้าง</th><th class="h-spent">ราคา</th><th>ประเภท</th><th>นับค่าคอม</th><th>วันที่</th><th>เวลา</th></tr></thead>
       <tbody id="detailBody"></tbody>
     </table>
   </div>
@@ -1712,11 +1725,11 @@ function rowHtml(b,i){
       <td><img class="thumb" src="${b.avatar||BLANK_PX}" onerror="this.onerror=null;this.src=BLANK_PX"></td>
       <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div></td>
       <td class="money">${fmtR(b.totalSpent)}</td>
-      <td>${fmtR(b.commissionBase)}</td>
+      <td class="base">${fmtR(b.commissionBase)}</td>
       <td class="buyerpay">${fmtR(buyerPay)}</td>
-      <td class="ownerpay">${b.outstandingPay==null?'-':fmtR(b.outstandingPay)}</td>
+      <td>${b.outstandingPay==null?'-':(b.outstandingPay>0?'<span class="owed">'+fmtR(b.outstandingPay)+'</span>':fmtR(b.outstandingPay))}</td>
       <td class="comm">${fmtR(pay)}</td>
-      <td>${b.purchaseCount||0}</td>
+      <td style="color:#6b4fa3;font-weight:700">${b.purchaseCount||0}</td>
       <td class="date-cell">${last}</td>
       <td onclick="event.stopPropagation()"><div class="cutoffWrap"><input type="date" class="cutoffInput" value="${b.cutoffDate||''}" onchange="saveCutoff(${b.userId},this.value,this)"><span class="settledMark" title="ตัดยอดถึงวันที่ซื้อล่าสุดแล้ว">${isSettled(b)?'✓':''}</span></div></td>
     </tr>`
@@ -1872,6 +1885,7 @@ function renderDetail(){
   document.getElementById('dCommBase').textContent=fmtR(commBase)
   const {buyer:dBuyerPay,owner:dOwnerPay}=splitComm(commBase*COMMISSION_RATE)
   document.getElementById('dBuyerPay').textContent=fmtR(dBuyerPay)
+  document.getElementById('dBuyerPay').parentElement.classList.toggle('hot',dBuyerPay>0)
   document.getElementById('dOwnerPay').textContent=fmtR(dOwnerPay)
   document.getElementById('dCommTotal').textContent=fmtR(dBuyerPay+dOwnerPay)
   document.getElementById('detailBody').innerHTML=items.map(e=>{

@@ -1086,9 +1086,18 @@ function renderPerson(){
   const more=$('#more'); if(more) more.onclick=()=>{shown+=60;renderPerson();retryThumbs()};
   out.querySelectorAll('[data-ic]').forEach(b=>b.onclick=()=>{invCat=b.dataset.ic;renderPerson();loadInv(invCat,false)});
   const im=$('#imore'); if(im) im.onclick=()=>loadInv(invCat,true);
+  autoMore(more);autoMore(im); // (2026-12-08) เลื่อนใกล้ล่างสุด = โหลดเพิ่มเอง ไม่ต้องกด "แสดงเพิ่ม" (ปุ่มยังอยู่ไว้กดเองได้)
   if(tab==='inv'&&!inv[invCat]) loadInv(invCat,false);
   out.querySelectorAll('[data-o]').forEach(e=>e.onclick=()=>openOutfit(e.dataset.o));
   out.querySelectorAll('[data-m]').forEach(e=>e.onclick=()=>openMap(+e.dataset.m));
+}
+// (2026-12-08) โหลดเพิ่มอัตโนมัติ: ปุ่ม "แสดงเพิ่ม" โผล่ใกล้จอ (เหลือ ~600px) → กดให้เอง 1 ครั้ง
+function autoMore(btn){
+  if(!btn||!('IntersectionObserver' in window)) return;
+  const io=new IntersectionObserver(es=>{
+    if(es.some(e=>e.isIntersecting)&&btn.isConnected){io.disconnect();btn.click()}
+  },{rootMargin:'0px 0px 600px 0px'});
+  io.observe(btn);
 }
 async function loadInv(cat,more){
   const p=person; if(!p) return;

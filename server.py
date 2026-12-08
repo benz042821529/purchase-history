@@ -1864,7 +1864,7 @@ async function saveDetailCutoff(){
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({uid:_detailUid,date:to})
     })
-    if(res.ok){_detailCutoff=to;updateCutoffLabel();alert('บันทึกวันตัดยอดแล้ว: '+to)}
+    if(res.ok){_detailCutoff=to;updateCutoffLabel();alert('บันทึกวันตัดยอดแล้ว: '+to);showList();loadList()} // (2026-12-08) กด Close แล้วกลับหน้ารายชื่อ + โหลดยอดใหม่เอง (เดิมต้องกดกลับ + รีเฟรชเอง)
     else alert('บันทึกไม่สำเร็จ')
   }catch(e){alert('เกิดข้อผิดพลาด: '+e.message)}
 }

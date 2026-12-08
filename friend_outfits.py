@@ -9,7 +9,7 @@
   POST /api/fo/items       → ชื่อ/ราคา/รูป ของไอเทม (ใช้กับชุดที่เซฟในแมพ)
 เว็บเรียก roblox.com ได้ตรงๆ (ไม่ต้องผ่าน roproxy แบบในเกม) · ข้อมูลทั้งหมดเป็นข้อมูลสาธารณะ ไม่เขียนอะไรกลับเข้าเกม
 """
-import json, time, threading, urllib.request, urllib.parse, urllib.error
+import json, os, time, threading, urllib.request, urllib.parse, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
@@ -45,8 +45,16 @@ class FoError(Exception):
     def __init__(self, code, msg):
         super().__init__(msg); self.code = code; self.msg = msg
 
+# (2026-12-08) Open Cloud API Key สำหรับ inventory.roblox.com (คลังไอเทม / can-view-inventory)
+#   Roblox เปิดให้ใช้คีย์กับ API คลังแล้ว (devforum 2026-12-04) — ตั้ง env var บน Render: ROBLOX_API_KEY
+#   ใช้คีย์ของ "บัญชีส่วนตัว" (คีย์กลุ่มใช้กับคลังไม่ได้) สิทธิ์ Inventory: Read · ไม่ได้ตั้ง = ทำงานแบบเดิม
+ROBLOX_API_KEY = (os.environ.get("ROBLOX_API_KEY") or "").strip()
+
 def _req(url, data=None, method=None, timeout=10):
     headers = {"User-Agent": UA, "Accept": "application/json"}
+    use_key = bool(ROBLOX_API_KEY) and url.startswith("https://inventory.roblox.com/")
+    if use_key:
+        headers["x-api-key"] = ROBLOX_API_KEY
     body = None
     if data is not None:
         body = json.dumps(data).encode(); headers["Content-Type"] = "application/json"
@@ -56,6 +64,12 @@ def _req(url, data=None, method=None, timeout=10):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
+            # คีย์มีปัญหา (ผิด/หมดอายุ/โดนลบ) → ลองใหม่แบบไม่ส่งคีย์ = ทำงานเหมือนก่อนมีคีย์ ไม่พังทั้งแท็บ
+            if use_key and e.code == 401:
+                print(f"[fo] API key rejected (401) → retry without key: {url[:80]}")
+                use_key = False
+                headers.pop("x-api-key", None)
+                continue
             if e.code == 429 or e.code >= 500:
                 time.sleep((1.5 if e.code == 429 else 0.6) * (attempt + 1)); continue
             raise

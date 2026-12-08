@@ -58,11 +58,17 @@ def _req(url, data=None, method=None, timeout=10):
     body = None
     if data is not None:
         body = json.dumps(data).encode(); headers["Content-Type"] = "application/json"
+    # (2026-12-08) รอบแรกรอแค่ 4 วิ รอบสอง 7 วิ (เดิมรอ 10 วิทุกรอบ → Roblox ค้างทีเดียวเสียไป 10 วิ) · เกิน 3 วิพิมพ์ลง log ไว้ดูว่าช้าที่ไหน
     for attempt in range(3):
         req = urllib.request.Request(url, data=body, headers=headers, method=method or ("POST" if body else "GET"))
+        t0 = time.time()
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read().decode())
+            with urllib.request.urlopen(req, timeout=min(timeout, (4, 7, timeout)[attempt])) as r:
+                out = json.loads(r.read().decode())
+            dt = time.time() - t0
+            if dt > 3 or attempt:
+                print(f"[fo slow] {dt:.1f}s try{attempt + 1} {url[:90]}")
+            return out
         except urllib.error.HTTPError as e:
             # คีย์มีปัญหา (ผิด/หมดอายุ/โดนลบ) → ลองใหม่แบบไม่ส่งคีย์ = ทำงานเหมือนก่อนมีคีย์ ไม่พังทั้งแท็บ
             if use_key and e.code == 401:
@@ -73,8 +79,9 @@ def _req(url, data=None, method=None, timeout=10):
             if e.code == 429 or e.code >= 500:
                 time.sleep((1.5 if e.code == 429 else 0.6) * (attempt + 1)); continue
             raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            time.sleep(0.5); continue
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            print(f"[fo timeout] {time.time() - t0:.1f}s try{attempt + 1} {url[:90]} {e}")
+            time.sleep(0.3); continue
     raise FoError(503, "Roblox ตอบช้า/คนใช้เยอะ ลองใหม่อีกครั้ง")
 
 def _cached(key, ttl, fn):
@@ -464,14 +471,18 @@ def person(uid):
         for e in av.get("emotes") or []:
             if e.get("assetId"):
                 wearing.append(_item(e["assetId"], "EmoteAnimation", e.get("assetName", "")))
-        private = False
-        if not ro:
+        # (2026-12-08) รูป 3 แบบ + เช็กคลังส่วนตัว ทำพร้อมกัน (เดิมทีละอัน)
+        def _priv():
             try:
-                private = _req(f"https://inventory.roblox.com/v1/users/{uid}/can-view-inventory").get("canView") is False
+                return _req(f"https://inventory.roblox.com/v1/users/{uid}/can-view-inventory").get("canView") is False
             except Exception:
-                pass
-        th_av = thumbs("avatar", [uid]); th_hd = thumbs("headshot", [uid])
-        th_of = thumbs("outfit", [o["id"] for o in ro])
+                return False
+        with ThreadPoolExecutor(max_workers=4) as ex2:
+            f_pv = ex2.submit(_priv) if not ro else None
+            f_av2 = ex2.submit(thumbs, "avatar", [uid]); f_hd = ex2.submit(thumbs, "headshot", [uid])
+            f_of = ex2.submit(thumbs, "outfit", [o["id"] for o in ro])
+            private = f_pv.result() if f_pv else False
+            th_av, th_hd, th_of = f_av2.result(), f_hd.result(), f_of.result()
         for o in ro: o["img"] = th_of.get(o["id"], "")
         return {
             "id": uid, "name": info["name"], "displayName": info["displayName"],
@@ -491,15 +502,22 @@ def person(uid):
 
 def _avatar(uid):
     """ชุดที่ใส่อยู่: ลอง v1 ก่อน ไม่ได้ลอง v2 (Roblox ทยอยเลิก v1)"""
+    # (2026-12-08) ยิง v1 กับ v2 พร้อมกัน เอาอันที่ตอบก่อน (เดิมรอ v1 พังก่อนค่อยลอง v2 = ช้าเป็นเท่าตัว)
+    from concurrent.futures import as_completed
     last = None
-    for url in (f"https://avatar.roblox.com/v1/users/{uid}/avatar",
-                f"https://avatar.roblox.com/v2/avatar/users/{uid}/avatar"):
-        try:
-            d = _req(url)
-            if isinstance(d, dict) and "assets" in d:
-                return d
-        except Exception as e:
-            last = e
+    ex = ThreadPoolExecutor(max_workers=2)
+    futs = [ex.submit(_req, u) for u in (f"https://avatar.roblox.com/v1/users/{uid}/avatar",
+                                          f"https://avatar.roblox.com/v2/avatar/users/{uid}/avatar")]
+    try:
+        for f in as_completed(futs):
+            try:
+                d = f.result()
+                if isinstance(d, dict) and "assets" in d:
+                    return d
+            except Exception as e:
+                last = e
+    finally:
+        ex.shutdown(wait=False)
     raise last or FoError(502, "avatar")
 
 def outfit(oid):
@@ -683,6 +701,27 @@ def handle_get(path, query):
         return int(v)
     try:
         if path == "/api/fo/search":  return 200, search_users(g("q"))
+        if path == "/api/fo/diag":  # (2026-12-08) วัดความเร็ว Roblox แต่ละที่จากเว็บ (ไว้หาว่าช้าตรงไหน)
+            uid = num("uid") if g("uid") else 1
+            urls = {"users": f"https://users.roblox.com/v1/users/{uid}",
+                    "avatar_v1": f"https://avatar.roblox.com/v1/users/{uid}/avatar",
+                    "avatar_v2": f"https://avatar.roblox.com/v2/avatar/users/{uid}/avatar",
+                    "outfits": f"https://avatar.roblox.com/v2/avatar/users/{uid}/outfits?itemsPerPage=50&isEditable=true",
+                    "thumbs": f"https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={uid}&size=150x150&format=Png",
+                    "inventory": f"https://inventory.roblox.com/v1/users/{uid}/can-view-inventory"}
+            def one(k):
+                t0 = time.time()
+                try:
+                    req = urllib.request.Request(urls[k], headers={"User-Agent": UA, "Accept": "application/json"})
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        r.read(); st = r.status
+                except urllib.error.HTTPError as e:
+                    st = e.code
+                except Exception as e:
+                    st = type(e).__name__
+                return k, {"status": st, "ms": int((time.time() - t0) * 1000)}
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                return 200, dict(ex.map(one, list(urls)))
         if path == "/api/fo/friends": return 200, friends(num("uid"))
         if path == "/api/fo/person":  return 200, person(num("uid"))
         if path == "/api/fo/outfit":  return 200, outfit(num("id"))

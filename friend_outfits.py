@@ -451,53 +451,68 @@ def _map_outfits(uid):
     out.sort(key=lambda x: x["savedAt"] or 0, reverse=True)
     return out, None
 
-def person(uid):
+# (2026-12-08) แยกโหลดเป็น 3 ส่วน → หน้าเว็บแสดงส่วนที่เสร็จก่อนได้เลย ไม่ต้องรอ Roblox ช้าส่วนเดียว
+def person_base(uid):
+    """ชื่อ + รูปหัว + รูปตัวละคร (เร็ว)"""
     def go():
-        info = users_info([uid]).get(uid)
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_i = ex.submit(users_info, [uid]); f_av = ex.submit(thumbs, "avatar", [uid]); f_hd = ex.submit(thumbs, "headshot", [uid])
+            info = f_i.result().get(uid); th_av = f_av.result(); th_hd = f_hd.result()
         if not info:
             raise FoError(404, "ไม่เจอผู้เล่นนี้")
-        with ThreadPoolExecutor(max_workers=3) as ex:
-            f_av = ex.submit(_avatar, uid)
-            f_ro = ex.submit(_roblox_outfits, uid)
-            try:
-                av = f_av.result()
-            except Exception as e:
-                print(f"[fo avatar {uid}] {e}"); av = None
-            ro, ro_err = f_ro.result()
-            mp, mp_err = [], None  # (2026-11-24) เอาชุดที่เซฟในแมพออกจากหน้าเว็บ (ผู้ใช้ขอ)
-        av_err = av is None
-        av = av or {}
-        wearing = merge_bundles(_assets_to_items(av.get("assets")))
-        for e in av.get("emotes") or []:
-            if e.get("assetId"):
-                wearing.append(_item(e["assetId"], "EmoteAnimation", e.get("assetName", "")))
-        # (2026-12-08) รูป 3 แบบ + เช็กคลังส่วนตัว ทำพร้อมกัน (เดิมทีละอัน)
-        def _priv():
-            try:
-                return _req(f"https://inventory.roblox.com/v1/users/{uid}/can-view-inventory").get("canView") is False
-            except Exception:
-                return False
-        with ThreadPoolExecutor(max_workers=4) as ex2:
-            f_pv = ex2.submit(_priv) if not ro else None
-            f_av2 = ex2.submit(thumbs, "avatar", [uid]); f_hd = ex2.submit(thumbs, "headshot", [uid])
-            f_of = ex2.submit(thumbs, "outfit", [o["id"] for o in ro])
-            private = f_pv.result() if f_pv else False
-            th_av, th_hd, th_of = f_av2.result(), f_hd.result(), f_of.result()
-        for o in ro: o["img"] = th_of.get(o["id"], "")
-        return {
-            "id": uid, "name": info["name"], "displayName": info["displayName"],
-            "head": th_hd.get(uid, ""), "avatarImg": th_av.get(uid, ""),
-            "wearing": wearing, "avatarType": av.get("playerAvatarType", ""),
-            "robloxOutfits": ro, "robloxErr": None if ro else ro_err, "robloxPrivate": private,
-            "mapOutfits": mp, "mapErr": mp_err, "wearErr": av_err,
-        }
-    # (2026-11-24) ถ้าดึงชุดที่ใส่อยู่ไม่สำเร็จ อย่าจำผลว่างไว้ — ครั้งหน้าดึงใหม่
-    v = _h["cache_get"](("fo", "person", uid), 180)
+        return {"id": uid, "name": info["name"], "displayName": info["displayName"],
+                "head": th_hd.get(uid, ""), "avatarImg": th_av.get(uid, "")}
+    return _cached(("pbase", uid), 600, go)
+
+def person_wear(uid):
+    """ชุดที่ใส่อยู่ตอนนี้ · ดึงไม่สำเร็จไม่จำผล (ครั้งหน้าดึงใหม่)"""
+    v = _h["cache_get"](("fo", "pwear", uid), 180)
     if v is not None:
         return v
-    v = go()
-    if not v.get("wearErr"):
-        _h["cache_set"](("fo", "person", uid), v)
+    try:
+        av = _avatar(uid)
+    except Exception as e:
+        print(f"[fo avatar {uid}] {e}")
+        return {"wearing": [], "avatarType": "", "wearErr": True}
+    wearing = merge_bundles(_assets_to_items(av.get("assets")))
+    for e in av.get("emotes") or []:
+        if e.get("assetId"):
+            wearing.append(_item(e["assetId"], "EmoteAnimation", e.get("assetName", "")))
+    v = {"wearing": wearing, "avatarType": av.get("playerAvatarType", ""), "wearErr": False}
+    _h["cache_set"](("fo", "pwear", uid), v)
+    return v
+
+def person_outfits(uid):
+    """ชุดที่สร้างไว้ใน Roblox + รูปชุด + เช็กคลังส่วนตัว"""
+    v = _h["cache_get"](("fo", "pout", uid), 180)
+    if v is not None:
+        return v
+    ro, ro_err = _roblox_outfits(uid)
+    def _priv():
+        try:
+            return _req(f"https://inventory.roblox.com/v1/users/{uid}/can-view-inventory").get("canView") is False
+        except Exception:
+            return False
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_pv = ex.submit(_priv) if not ro else None
+        f_of = ex.submit(thumbs, "outfit", [o["id"] for o in ro])
+        private = f_pv.result() if f_pv else False
+        th_of = f_of.result()
+    for o in ro: o["img"] = th_of.get(o["id"], "")
+    v = {"robloxOutfits": ro, "robloxErr": None if ro else ro_err, "robloxPrivate": private,
+         "mapOutfits": [], "mapErr": None}  # (2026-11-24) เอาชุดที่เซฟในแมพออกจากหน้าเว็บ (ผู้ใช้ขอ)
+    if ro or not ro_err:
+        _h["cache_set"](("fo", "pout", uid), v)
+    return v
+
+def person(uid, part=""):
+    if part == "base": return person_base(uid)
+    if part == "wear": return person_wear(uid)
+    if part == "outfits": return person_outfits(uid)
+    # แบบเดิม (ทุกอย่างในคำขอเดียว) — 3 ส่วนทำพร้อมกัน
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_b = ex.submit(person_base, uid); f_w = ex.submit(person_wear, uid); f_o = ex.submit(person_outfits, uid)
+        v = dict(f_b.result()); v.update(f_w.result()); v.update(f_o.result())
     return v
 
 def _avatar(uid):
@@ -723,7 +738,7 @@ def handle_get(path, query):
             with ThreadPoolExecutor(max_workers=6) as ex:
                 return 200, dict(ex.map(one, list(urls)))
         if path == "/api/fo/friends": return 200, friends(num("uid"))
-        if path == "/api/fo/person":  return 200, person(num("uid"))
+        if path == "/api/fo/person":  return 200, person(num("uid"), g("part"))
         if path == "/api/fo/outfit":  return 200, outfit(num("id"))
         if path == "/api/fo/inv":     return 200, inventory(num("uid"), g("cat"), g("cursor"))
         if path == "/api/fo/invmeta": return 200, INV_META
@@ -781,6 +796,7 @@ header h1 small{display:block;font-size:13px;font-weight:400;color:var(--sub);ma
 .search{display:flex;gap:8px;background:var(--panel);padding:10px;border-radius:16px}
 .search input{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);color:var(--ink);font:inherit;font-size:16px;padding:12px 14px;border-radius:12px;outline:none}
 .search input:focus{border-color:var(--lilac)}
+.ld{animation:ldp 1.2s ease-in-out infinite}@keyframes ldp{50%{opacity:.4}}
 .btn{border:0;font:inherit;font-weight:500;cursor:pointer;border-radius:12px;padding:12px 18px;background:var(--pink);color:#2a1220}
 .btn.ghost{background:var(--card2);color:var(--ink);text-decoration:none;white-space:nowrap}
 .btn:disabled{opacity:.5;cursor:default}
@@ -877,7 +893,7 @@ footer{color:var(--sub);font-size:12px;text-align:center;margin-top:30px}
 <script>
 const T={
  th:{ttl:'👕 ดูชุดผู้เล่น Roblox',sub:'พิมพ์ ID หรือชื่อผู้เล่น → เห็นชุดที่ใส่อยู่ ไอเทมทั้งหมด และชุดที่สร้างไว้',ph:'ID / @ชื่อผู้เล่น',go:'ค้นหา',
-  loading:'กำลังโหลด...',pick:'เจอหลายคน เลือกคนที่ใช่',wearing:'ใส่อยู่ตอนนี้',roblox:'ชุดใน Roblox',map:'ชุดที่เซฟในแมพ',
+  loading:'กำลังโหลด...',searching:'⏳ กำลังค้นหา...',loadP:'⏳ กำลังโหลดข้อมูลผู้เล่น...',loadWear:'⏳ กำลังโหลดชุดที่ใส่อยู่...',loadOut:'⏳ กำลังโหลดชุดใน Roblox...',pick:'เจอหลายคน เลือกคนที่ใช่',wearing:'ใส่อยู่ตอนนี้',roblox:'ชุดใน Roblox',map:'ชุดที่เซฟในแมพ',
   items:'ชิ้น',total:'ราคารวมชิ้นที่ยังขาย',free:'ฟรี',off:'ไม่ขาย',profile:'โปรไฟล์ Roblox',showMore:'แสดงเพิ่ม',
   noRoblox:'ไม่มีชุดที่สร้างเก็บไว้ใน Roblox',priv:'🔒 เจ้าตัวปิดการดูไอเทม/ชุดไว้ ดูได้แค่ชุดที่ใส่อยู่',
   noMap:'ยังไม่เคยเซฟชุดในแมพ',inv:'ไอเทมทั้งหมด',invPriv:'🔒 เจ้าตัวปิดการดูคลังไอเทมไว้ เลยดูไอเทมทั้งหมดไม่ได้',invEmpty:'ไม่มีไอเทมในหมวดนี้',invHint:'ไอเทมที่อยู่ในคลังของคนนี้ เรียงจากที่ได้มาล่าสุด',invHid:'ซ่อนชิ้นส่วนที่อยู่ในชุดเซ็ตแล้ว',mapPerm:'ยังเปิดดูชุดในแมพไม่ได้ (ต้องเพิ่มสิทธิ์ API key ให้อ่าน DataStore PlayerOutfitCodes_v1)',
@@ -885,7 +901,7 @@ const T={
   foot:'ข้อมูลจาก Roblox (สาธารณะ)',
   cats:{bundle:'ชุดเซ็ต (Bundle)',hair:'ผม',head:'หมวก / หัว',face:'หน้า',top:'เสื้อ',bottom:'กางเกง / กระโปรง',shoes:'รองเท้า',acc:'เครื่องประดับ',body:'ร่างกาย',anim:'ท่าเดิน / ท่าทาง',emote:'อีโมต',other:'อื่นๆ'}},
  en:{ttl:'👕 Roblox Outfit Viewer',sub:"Type an ID or username → see what they're wearing, all their items and their saved Roblox outfits",ph:'ID / @username',go:'Search',
-  loading:'Loading...',pick:'Several players found — pick one',wearing:'Wearing now',roblox:'Roblox outfits',map:'Saved in map',
+  loading:'Loading...',searching:'⏳ Searching...',loadP:'⏳ Loading player...',loadWear:'⏳ Loading what they\'re wearing...',loadOut:'⏳ Loading Roblox outfits...',pick:'Several players found — pick one',wearing:'Wearing now',roblox:'Roblox outfits',map:'Saved in map',
   items:'items',total:'Total for items still on sale',free:'Free',off:'Off sale',profile:'Roblox profile',showMore:'Show more',
   noRoblox:'No outfits saved on their Roblox account',priv:'🔒 This player hides their inventory — only the current outfit is visible',
   noMap:'No outfits saved in the map yet',inv:'All items',invPriv:'🔒 This player hides their inventory, so their items can\'t be shown',invEmpty:'No items in this category',invHint:'Items in this player\'s inventory, newest first',invHid:'pieces already shown under Bundles were hidden',mapPerm:'Map outfits not available yet (the API key needs read access to DataStore PlayerOutfitCodes_v1)',
@@ -1032,7 +1048,7 @@ function totalHtml(items){
 
 async function search(q){
   q=(q||'').trim(); if(!q) return;
-  person=null; out.innerHTML='<div class="msg">'+t('loading')+'</div>';
+  person=null; out.innerHTML='<div class="msg ld">'+t('searching')+'</div>';
   try{
     const r=await api('/api/fo/search?q='+encodeURIComponent(q));
     const exact=r.list.find(u=>String(u.id)===q.replace('@','')||u.name.toLowerCase()===q.replace('@','').toLowerCase());
@@ -1042,16 +1058,27 @@ async function search(q){
     out.querySelectorAll('.res').forEach(e=>e.onclick=()=>openPerson(e.dataset.id));
   }catch(e){out.innerHTML='<div class="msg err">'+esc(e.message)+'</div>'}
 }
+// (2026-12-08) โหลดเป็นส่วนๆ: ชื่อ/รูปก่อน → ชุดที่ใส่อยู่ กับ ชุดใน Roblox โหลดพร้อมกัน อันไหนเสร็จก่อนขึ้นก่อน (ระหว่างรอขึ้น ⏳ กำลังโหลด)
+let openGen=0;
 async function openPerson(uid){
-  out.innerHTML='<div class="msg">'+t('loading')+'</div>';
+  const my=++openGen;
+  person=null; out.innerHTML='<div class="msg ld">'+t('loadP')+'</div>';
   try{location.hash='u='+uid}catch(e){}
+  const base='/api/fo/person?uid='+uid+'&part=';
+  const fWear=api(base+'wear'), fOut=api(base+'outfits'); fWear.catch(()=>{}); fOut.catch(()=>{});
+  let b;
+  try{ b=await api(base+'base') }catch(e){ if(my===openGen) out.innerHTML='<div class="msg err">'+esc(e.message)+'</div>'; return }
+  if(my!==openGen) return;
+  const p=person=Object.assign(b,{wearing:[],wearLoading:true,avatarType:'',wearErr:false,robloxOutfits:[],outLoading:true,robloxErr:null,robloxPrivate:false,mapOutfits:[],mapErr:null});
+  tab='wearing'; shown=60; inv={}; renderPerson();
+  fOut.then(o=>{ if(person!==p) return; Object.assign(p,o,{outLoading:false}); renderPerson(); retryThumbs() })
+      .catch(e=>{ if(person!==p) return; p.outLoading=false; p.robloxErr=e.message||'err'; renderPerson() });
   try{
-    person=await api('/api/fo/person?uid='+uid);
-    tab='wearing'; shown=60; inv={}; renderPerson();
-    await fillItems(person.wearing.map(kOf),()=>{if(tab==='wearing')renderPerson()}); if(tab==='wearing') renderPerson();
-    retryThumbs();
-    if(person.wearErr) retryWearing(uid);
-  }catch(e){out.innerHTML='<div class="msg err">'+esc(e.message)+'</div>'}
+    const w=await fWear; if(person!==p) return;
+    Object.assign(p,w,{wearLoading:false}); renderPerson();
+    if(p.wearErr) return retryWearing(uid);
+    await fillItems(p.wearing.map(kOf),()=>{if(person===p&&tab==='wearing')renderPerson()}); if(person===p&&tab==='wearing') renderPerson();
+  }catch(e){ if(person!==p) return; p.wearLoading=false; p.wearErr=true; renderPerson(); retryWearing(uid) }
 }
 // (2026-11-24) ดึงชุดที่ใส่อยู่ไม่สำเร็จ → ลองใหม่เองเบื้องหลัง ไม่ต้องรีโหลด/กดค้นหาซ้ำ
 async function retryWearing(uid){
@@ -1059,7 +1086,7 @@ async function retryWearing(uid){
     await new Promise(r=>setTimeout(r,3000+n*2000));
     if(!person||String(person.id)!==String(uid)) return;  // เปลี่ยนไปดูคนอื่นแล้ว
     try{
-      const p2=await api('/api/fo/person?uid='+uid);
+      const p2=await api('/api/fo/person?uid='+uid+'&part=wear');
       if(!person||String(person.id)!==String(uid)) return;
       if(!p2.wearErr){
         person.wearing=p2.wearing; person.avatarType=p2.avatarType; person.wearErr=false;
@@ -1075,10 +1102,10 @@ function renderPerson(){
   const nR=p.robloxOutfits.length, nM=p.mapOutfits.length;
   let h='<div class="person"><img src="'+esc(p.head)+'" alt=""><div class="nm"><b>'+esc(p.displayName)+'</b><span>@'+esc(p.name)+' · ID '+p.id+'</span></div>'+
     '<a class="btn ghost" href="https://www.roblox.com/users/'+p.id+'/profile" target="_blank" rel="noopener">'+t('profile')+'</a></div>';
-  h+='<div class="tabs">'+[['wearing',t('wearing')+' ('+(p.wearErr?'…':p.wearing.length)+')'],['inv',t('inv')+(p.robloxPrivate?' 🔒':'')],['roblox',t('roblox')+' ('+(p.robloxPrivate?'🔒':nR)+')']]
+  h+='<div class="tabs">'+[['wearing',t('wearing')+' ('+(p.wearLoading?'⏳':p.wearErr?'…':p.wearing.length)+')'],['inv',t('inv')+(p.robloxPrivate?' 🔒':'')],['roblox',t('roblox')+' ('+(p.outLoading?'⏳':p.robloxPrivate?'🔒':nR)+')']]
     .map(([k,l])=>'<button class="tab'+(tab===k?' on':'')+'" data-t="'+k+'">'+esc(l)+'</button>').join('')+'</div>';
   if(tab==='wearing'){
-    h+='<div class="wear"><div class="avatar">'+(p.avatarImg?'<img src="'+esc(p.avatarImg)+'" alt="">':'')+'<div class="sum">'+totalHtml(p.wearing)+'</div></div><div>'+(p.wearErr?'<p class="msg">'+esc(t(p.wearGaveUp?'wearFail':'wearErr'))+'</p>':barHtml('items')+itemsHtml(p.wearing))+'</div></div>';
+    h+='<div class="wear"><div class="avatar">'+(p.avatarImg?'<img src="'+esc(p.avatarImg)+'" alt="">':'')+'<div class="sum">'+(p.wearLoading?'':totalHtml(p.wearing))+'</div></div><div>'+(p.wearLoading?'<p class="msg ld">'+esc(t('loadWear'))+'</p>':p.wearErr?'<p class="msg">'+esc(t(p.wearGaveUp?'wearFail':'wearErr'))+'</p>':barHtml('items')+itemsHtml(p.wearing))+'</div></div>';
   }else if(tab==='inv'){
     const st=inv[invCat], mainK=invCat.split('.')[0], main=INVMETA.mains.find(m=>m.k===mainK)||INVMETA.mains[0];
     const cnt=c=>{const x=inv[c];return x&&x.items?' ('+x.items.length+(x.next?'+':'')+')':''};
@@ -1094,7 +1121,8 @@ function renderPerson(){
       if(st.next) h+='<button class="btn ghost more" id="imore">'+(st.loading?t('loading'):t('showMore'))+'</button>';
     }
   }else if(tab==='roblox'){
-    if(!nR) h+='<div class="note">'+(p.robloxPrivate?t('priv'):p.robloxErr?t('fail'):t('noRoblox'))+'</div>';
+    if(p.outLoading) h+='<div class="note ld">'+esc(t('loadOut'))+'</div>';
+    else if(!nR) h+='<div class="note">'+(p.robloxPrivate?t('priv'):p.robloxErr?t('fail'):t('noRoblox'))+'</div>';
     else{
       const ro=sortBy(p.robloxOutfits,'outfits',o=>String(o.name||'').toLowerCase()).slice(0,shown);
       const img=o=>o.img?'<img loading="lazy" src="'+esc(o.img)+'" alt="">':'';

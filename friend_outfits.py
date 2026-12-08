@@ -545,7 +545,7 @@ def outfit(oid):
     return _cached(("outfit", oid), 600, go)
 
 def items(ids):
-    keys = [str(i) for i in ids][:80]
+    keys = [str(i) for i in ids][:100]
     req, back = [], {}
     for k in keys:
         if k.startswith("b") and k[1:].isdigit():
@@ -557,8 +557,17 @@ def items(ids):
         st_pre = _sale_status(req)
     except Exception as e:
         print(f"[fo sale status] {e}"); st_pre = {}
-    det = _h["fetch_item_details"](req)
-    out = {k: dict(det.get(v, {})) for k, v in back.items()}
+    # (2026-12-08) catalog รอบแรก (สถานะขาย) ได้ชื่อ/ราคามาแล้ว → ถามรายละเอียดซ้ำเฉพาะชิ้นที่ยังไม่ได้ชื่อ (เดิมถาม catalog 2 รอบทุกชิ้น = ช้าเท่าตัว + โดน Roblox ตีกลับบ่อย)
+    #   รูปไอเทมหน้าเว็บโหลดเองแยกอยู่แล้ว (fillThumbs)
+    miss = [r for r in req if not (st_pre.get(f"{r['tp']}_{r['id']}") or {}).get("name")]
+    det = _h["fetch_item_details"](miss) if miss else {}
+    out = {}
+    for k, v in back.items():
+        if v in det:
+            out[k] = dict(det[v])
+        else:
+            s2 = st_pre.get(v) or {}
+            out[k] = {"thumb": "", "name": s2.get("name", ""), "creator": s2.get("creator", ""), "price": s2.get("price", 0)}
     # (2026-11-24) ราคาให้ตรงความจริง: ของลิมิเต็ด/ของที่เลิกขาย Roblox ยังส่ง "ราคาเดิม" มา
     # → ลิมิเต็ดที่ซื้อจาก Roblox ไม่ได้แล้ว ใช้ราคาขายต่อถูกสุด (resale) · ของที่เลิกขาย = offsale
     try:
@@ -581,6 +590,7 @@ def items(ids):
     return out
 
 _LIM = {"Limited", "LimitedUnique", "Collectible"}
+_cat_sem = threading.Semaphore(2)
 
 def _sale_status(req):
     """{ "A_id"|"B_id": {offsale, limited, resale} } จาก catalog (cache 10 นาที ต่อชิ้น)"""
@@ -593,12 +603,13 @@ def _sale_status(req):
     cb = _h.get("catalog_batch")
     if not need or not cb:
         return res
-    for i in range(0, len(need), 40):
-        chunk = need[i:i + 40]
+    for i in range(0, len(need), 100):  # (2026-12-08) 40 → 100 ชิ้นต่อครั้ง (catalog รับได้ ~120) = ถามน้อยครั้งลง
+        chunk = need[i:i + 100]
         found = {}
         for attempt in range(3):
             try:
-                found = cb([(r["id"], r["tp"]) for r in chunk])
+                with _cat_sem:  # ถาม catalog พร้อมกันไม่เกิน 2 ทางทั้งเว็บ (ยิงพร้อมกันเยอะ Roblox ตีกลับ 429)
+                    found = cb([(r["id"], r["tp"]) for r in chunk])
             except Exception as e:
                 print(f"[fo sale batch] {e}"); found = {}
             if found: break
@@ -893,7 +904,7 @@ footer{color:var(--sub);font-size:12px;text-align:center;margin-top:30px}
 <script>
 const T={
  th:{ttl:'👕 ดูชุดผู้เล่น Roblox',sub:'พิมพ์ ID หรือชื่อผู้เล่น → เห็นชุดที่ใส่อยู่ ไอเทมทั้งหมด และชุดที่สร้างไว้',ph:'ID / @ชื่อผู้เล่น',go:'ค้นหา',
-  loading:'กำลังโหลด...',searching:'⏳ กำลังค้นหา...',loadP:'⏳ กำลังโหลดข้อมูลผู้เล่น...',loadWear:'⏳ กำลังโหลดชุดที่ใส่อยู่...',loadOut:'⏳ กำลังโหลดชุดใน Roblox...',pick:'เจอหลายคน เลือกคนที่ใช่',wearing:'ใส่อยู่ตอนนี้',roblox:'ชุดใน Roblox',map:'ชุดที่เซฟในแมพ',
+  loading:'กำลังโหลด...',searching:'⏳ กำลังค้นหา...',loadP:'⏳ กำลังโหลดข้อมูลผู้เล่น...',loadWear:'⏳ กำลังโหลดชุดที่ใส่อยู่...',loadOut:'⏳ กำลังโหลดชุดใน Roblox...',priceLd:'⏳ กำลังโหลดราคา',priceLd2:'ลำดับราคาจะถูกต้องเมื่อโหลดครบ',sortPart:'เรียงเฉพาะ {n} ชิ้นที่โหลดมาแล้ว · เลื่อนลงเพื่อโหลดเพิ่ม',pick:'เจอหลายคน เลือกคนที่ใช่',wearing:'ใส่อยู่ตอนนี้',roblox:'ชุดใน Roblox',map:'ชุดที่เซฟในแมพ',
   items:'ชิ้น',total:'ราคารวมชิ้นที่ยังขาย',free:'ฟรี',off:'ไม่ขาย',profile:'โปรไฟล์ Roblox',showMore:'แสดงเพิ่ม',
   noRoblox:'ไม่มีชุดที่สร้างเก็บไว้ใน Roblox',priv:'🔒 เจ้าตัวปิดการดูไอเทม/ชุดไว้ ดูได้แค่ชุดที่ใส่อยู่',
   noMap:'ยังไม่เคยเซฟชุดในแมพ',inv:'ไอเทมทั้งหมด',invPriv:'🔒 เจ้าตัวปิดการดูคลังไอเทมไว้ เลยดูไอเทมทั้งหมดไม่ได้',invEmpty:'ไม่มีไอเทมในหมวดนี้',invHint:'ไอเทมที่อยู่ในคลังของคนนี้ เรียงจากที่ได้มาล่าสุด',invHid:'ซ่อนชิ้นส่วนที่อยู่ในชุดเซ็ตแล้ว',mapPerm:'ยังเปิดดูชุดในแมพไม่ได้ (ต้องเพิ่มสิทธิ์ API key ให้อ่าน DataStore PlayerOutfitCodes_v1)',
@@ -901,7 +912,7 @@ const T={
   foot:'ข้อมูลจาก Roblox (สาธารณะ)',
   cats:{bundle:'ชุดเซ็ต (Bundle)',hair:'ผม',head:'หมวก / หัว',face:'หน้า',top:'เสื้อ',bottom:'กางเกง / กระโปรง',shoes:'รองเท้า',acc:'เครื่องประดับ',body:'ร่างกาย',anim:'ท่าเดิน / ท่าทาง',emote:'อีโมต',other:'อื่นๆ'}},
  en:{ttl:'👕 Roblox Outfit Viewer',sub:"Type an ID or username → see what they're wearing, all their items and their saved Roblox outfits",ph:'ID / @username',go:'Search',
-  loading:'Loading...',searching:'⏳ Searching...',loadP:'⏳ Loading player...',loadWear:'⏳ Loading what they\'re wearing...',loadOut:'⏳ Loading Roblox outfits...',pick:'Several players found — pick one',wearing:'Wearing now',roblox:'Roblox outfits',map:'Saved in map',
+  loading:'Loading...',searching:'⏳ Searching...',loadP:'⏳ Loading player...',loadWear:'⏳ Loading what they\'re wearing...',loadOut:'⏳ Loading Roblox outfits...',priceLd:'⏳ Loading prices',priceLd2:'price order will be right once loading finishes',sortPart:'Sorted among the {n} items loaded so far · scroll down to load more',pick:'Several players found — pick one',wearing:'Wearing now',roblox:'Roblox outfits',map:'Saved in map',
   items:'items',total:'Total for items still on sale',free:'Free',off:'Off sale',profile:'Roblox profile',showMore:'Show more',
   noRoblox:'No outfits saved on their Roblox account',priv:'🔒 This player hides their inventory — only the current outfit is visible',
   noMap:'No outfits saved in the map yet',inv:'All items',invPriv:'🔒 This player hides their inventory, so their items can\'t be shown',invEmpty:'No items in this category',invHint:'Items in this player\'s inventory, newest first',invHid:'pieces already shown under Bundles were hidden',mapPerm:'Map outfits not available yet (the API key needs read access to DataStore PlayerOutfitCodes_v1)',
@@ -998,19 +1009,19 @@ async function fillItems(ids,onStep){
   const need=ids.filter(i=>!(i in itemCache));
   if(!need.length) return;
   await fillThumbs(need); if(onStep) onStep();
-  const chunks=[]; for(let k=0;k<need.length;k+=60) chunks.push(need.slice(k,k+60));
+  const chunks=[]; for(let k=0;k<need.length;k+=100) chunks.push(need.slice(k,k+100));
   let next=0;
   const worker=async()=>{while(next<chunks.length){const c=chunks[next++];
     try{Object.assign(itemCache,await api('/api/fo/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:c})}))}catch(e){}
     if(onStep) onStep()}};
-  await Promise.all([worker(),worker(),worker()]);
+  await Promise.all([worker(),worker()]);
   // ชิ้นที่ยังไม่ได้ชื่อ (Roblox ตอบช้า/ตีกลับ) → ลองใหม่อีก 2 รอบ
   for(let n=0;n<2;n++){
     const miss=need.filter(k=>itemCache[k]&&!itemCache[k].name);
     if(!miss.length) break;
     await new Promise(r=>setTimeout(r,2500*(n+1)));
-    for(let k=0;k<miss.length;k+=60){
-      try{const got=await api('/api/fo/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:miss.slice(k,k+60)})});
+    for(let k=0;k<miss.length;k+=100){
+      try{const got=await api('/api/fo/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:miss.slice(k,k+100)})});
         for(const id in got){ if(got[id]&&got[id].name) itemCache[id]=got[id]; }}catch(e){}
     }
     if(onStep) onStep();
@@ -1029,7 +1040,10 @@ function itemCard(it){
 }
 function itemsHtml(items){
   const list=sortBy(items,'items',nmOf), wrap=ui.view==='list'?'rows':'items';
-  if(!ui.grp) return '<div class="'+wrap+'">'+list.map(itemCard).join('')+'</div>';
+  // (2026-12-08) เรียงตามราคาแต่ราคายังมาไม่ครบ → บอกให้รู้ (ชิ้นที่ยังไม่รู้ราคาอยู่ท้ายสุด แล้วจะขยับเข้าที่เองเมื่อราคามา)
+  let ld='';
+  if(ui.sort==='pa'||ui.sort==='pd'){const n=items.filter(it=>!itemCache[kOf(it)]).length; if(n) ld='<p class="msg ld">'+esc(t('priceLd'))+' ('+(items.length-n)+'/'+items.length+') · '+esc(t('priceLd2'))+'</p>'}
+  if(!ui.grp) return ld+'<div class="'+wrap+'">'+list.map(itemCard).join('')+'</div>';
   // (2026-11-24) แยกตามหมวดย่อย แบบหน้า Inventory ของ Roblox: "เครื่องประดับ · หมวก"
   const groups={};
   list.forEach(it=>{const k=SUBLBL[it.sub]?it.sub:(it.bundle?'avatars':'other');(groups[k]=groups[k]||[]).push(it)});
@@ -1039,7 +1053,7 @@ function itemsHtml(items){
     const o=SUBLBL[c], name=o?(o.main?lbl(o.main)+' · '+lbl(o):lbl(o)):T[L].cats.other;
     h+='<div class="cat"><h3>'+esc(name)+' · '+groups[c].length+'</h3><div class="'+wrap+'">'+groups[c].map(itemCard).join('')+'</div></div>';
   });
-  return wrap==='items'?'<div class="cats">'+h+'</div>':h;
+  return ld+(wrap==='items'?'<div class="cats">'+h+'</div>':h);
 }
 function totalHtml(items){
   let sum=0;items.forEach(it=>{const d=itemCache[kOf(it)];if(d&&d.price>0&&!d.resale&&!d.offsale)sum+=d.price});
@@ -1117,6 +1131,7 @@ function renderPerson(){
     else if(!st.items.length) h+='<div class="note">'+t('invEmpty')+'</div>';
     else{
       h+='<div class="total">'+esc(t('invHint'))+(st.hidden?' · '+st.hidden+' '+esc(t('invHid')):'')+'</div>'+barHtml('items',st.items.length+(st.next?'+':'')+' '+t('items'));
+      if(st.next&&(ui.sort==='pa'||ui.sort==='pd')) h+='<p class="msg">'+esc(t('sortPart').replace('{n}',st.items.length))+'</p>';
       const g0=ui.grp; ui.grp=false; h+=itemsHtml(st.items); ui.grp=g0;
       if(st.next) h+='<button class="btn ghost more" id="imore">'+(st.loading?t('loading'):t('showMore'))+'</button>';
     }

@@ -133,7 +133,8 @@ def live():
         if token:
             q["pageToken"] = token
         d = _get(base + "?" + urllib.parse.urlencode(q), "memorystore", allow404=False) or {}
-        for it in d.get("memoryStoreSortedMapItems") or []:
+        # (2026-12-09) Roblox ตอบเป็น "items" (เอกสารเขียนว่า memoryStoreSortedMapItems) — รับได้ทั้งสองแบบ
+        for it in (d.get("items") or d.get("memoryStoreSortedMapItems") or []):
             v = it.get("value")
             if isinstance(v, str):
                 try:

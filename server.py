@@ -1529,6 +1529,12 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .rank{color:#bbb;font-weight:700;font-size:13px}
 .name-cell{color:#1a1a2e;font-weight:700}
 .uid-cell{color:#aaa;font-size:11px;margin-top:2px}
+.rowActs{display:flex;gap:6px;margin-top:6px}
+.rbtn2{padding:3px 10px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;border:1.5px solid #e4e6ef;background:#f7f8fc;color:#555;white-space:nowrap}
+.rbtn2:hover{border-color:#4f8ef7;color:#4f8ef7}
+.rbtn2.view{background:#4f8ef7;border-color:#4f8ef7;color:#fff}
+.rbtn2.view:hover{background:#3b7be6;color:#fff}
+.rbtn2.ok{border-color:#22a06b;color:#22a06b;background:#eafaf1}
 .grp{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle}
 .grp.in{background:#e3f6ec;color:#1e9e5a}
 .grp.out{background:#fdeaea;color:#d04545}
@@ -1592,6 +1598,7 @@ input[type=text]::placeholder{color:#bbb}
 <body>
 
 <div style="max-width:1400px;margin:0 auto 18px">
+  <a href="/joins" target="_blank" rel="noopener" style="float:right;padding:8px 14px;background:#1a1a2e;color:#fff;border-radius:9px;font-size:13px;font-weight:700;text-decoration:none">👥 คนในเซิร์ฟ / ประวัติคนเข้า</a>
   <h1>ค่าคอมมิชชั่น</h1>
   <div class="sub">ค่าคอม = 40% ของยอดที่เข้าเกณฑ์ (ไม่นับไอเทมราคา 5 Robux ลงไป และ Limited) — ยอดสะสมทั้งหมด ยังไม่หักส่วนที่จ่ายไปแล้ว กดชื่อเพื่อดูรายการซื้อ</div>
 </div>
@@ -1715,6 +1722,14 @@ function renderList(rows){
     group('done','✓ ตัดยอดถึงปัจจุบันแล้ว',done,pending.length)
 }
 
+// (2026-12-09) ปุ่มคัดลอก username ในแถว (ไม่มี username ใช้ User ID แทน) -> เอาไปวางค้นหา/ตัดยอดในหน้าหลักได้เลย
+function copyUid(uid,btn){
+    const txt=String(uid)
+    const done=()=>{const o=btn.textContent;btn.textContent='✓ คัดลอกแล้ว';btn.classList.add('ok');setTimeout(()=>{btn.textContent=o;btn.classList.remove('ok')},1500)}
+    const fallback=()=>{const t=document.createElement('textarea');t.value=txt;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(e){}document.body.removeChild(t);done()}
+    if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(txt).then(done,fallback)}else{fallback()}
+}
+
 function rowHtml(b,i){
     const name=b.displayName||b.username||('ID '+b.userId)
     const last=b.lastTs?fmtParts(b.lastTs).date:'-'
@@ -1723,7 +1738,7 @@ function rowHtml(b,i){
     return `<tr class="clickable${isSettled(b)?' settled':''}" onclick="openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">
       <td class="rank">${i+1}</td>
       <td><img class="thumb" src="${b.avatar||BLANK_PX}" onerror="this.onerror=null;this.src=BLANK_PX"></td>
-      <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div></td>
+      <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div><div class="rowActs"><button class="rbtn2 view" onclick="event.stopPropagation();openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">🔎 ดูข้อมูล</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${(b.username||b.userId)+''}',this)" title="คัดลอก username ไปค้นหา/ตัดยอดในหน้าหลัก">📋 คัดลอก username</button></div></td>
       <td class="money">${fmtR(b.totalSpent)}</td>
       <td class="base">${fmtR(b.commissionBase)}</td>
       <td class="buyerpay">${fmtR(buyerPay)}</td>
@@ -2183,6 +2198,8 @@ window.addEventListener('DOMContentLoaded',load)
 # (2026-11-20) หน้า "ดูชุดผู้เล่น" /friends — โค้ดอยู่ใน friend_outfits.py
 import friend_outfits as FO
 import news as NEWS  # (2026-11-24) ข่าว Roblox ให้แมพ: GET /api/news
+import joins as JN  # (2026-12-09) คนในเซิร์ฟ + ประวัติคนเข้า (เจ้าของเท่านั้น): GET /joins
+JN.setup(API_KEY, UNIVERSE_ID, OWNER_ID)
 FO.init(roblox_get=roblox_get, fetch_item_details=fetch_item_details, base=BASE,
         cache_get=cache_get, cache_set=cache_set, catalog_batch=catalog_items_batch)
 
@@ -2332,6 +2349,31 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 print(f"[inspect-log error] {e}")
                 self._json(500, {"message": str(e)})
+            return
+        if parsed.path in ("/joins", "/joins/"):  # (2026-12-09) หน้าคนในเซิร์ฟ/ประวัติคนเข้า -- หน้าเปล่า ข้อมูลต้องใช้รหัสเว็บ
+            b = JN.JOINS_HTML.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html;charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if parsed.path == "/api/joins":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            mode = (urllib.parse.parse_qs(parsed.query).get("mode") or ["both"])[0]
+            try:
+                self._json(200, JN.payload(mode if mode in ("both", "live", "history") else "both"))
+            except Exception as e:
+                print(f"[joins error] {e}")
+                self._json(500, {"message": str(e)})
+            return
+        if parsed.path == "/api/joins/avatars":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            raw = (urllib.parse.parse_qs(parsed.query).get("ids") or [""])[0]
+            ids = [int(x) for x in raw.split(",") if x.strip().isdigit()][:100]
+            self._json(200, {str(k): v for k, v in fetch_avatars(ids).items()})
             return
         if parsed.path.startswith("/commission/") and token_ok(parsed.path[len("/commission/"):]):
             b = (COMMISSION_HTML.replace("__VIEW_TOKEN__", VIEW_TOKEN)

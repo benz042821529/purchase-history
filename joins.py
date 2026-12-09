@@ -44,7 +44,7 @@ def _cset(k, v):
         _cache[k] = (time.time(), v)
 
 
-def _get(url, what):
+def _get(url, what, allow404=True):
     last = None
     for attempt in range(3):
         if attempt:
@@ -54,7 +54,7 @@ def _get(url, what):
             with urllib.request.urlopen(req, timeout=10) as r:
                 return json.loads(r.read().decode() or "null")
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            if e.code == 404 and allow404:
                 return None
             if e.code in (429, 500, 502, 503, 504):
                 last = OCError(e.code, what)
@@ -132,7 +132,7 @@ def live():
         q = {"maxPageSize": 100}
         if token:
             q["pageToken"] = token
-        d = _get(base + "?" + urllib.parse.urlencode(q), "memorystore") or {}
+        d = _get(base + "?" + urllib.parse.urlencode(q), "memorystore", allow404=False) or {}
         for it in d.get("memoryStoreSortedMapItems") or []:
             v = it.get("value")
             if isinstance(v, str):
@@ -158,6 +158,28 @@ def live():
     servers.sort(key=lambda s: len(s["p"]), reverse=True)
     _cset("live", servers)
     return servers
+
+
+def diag():
+    """(2026-12-09) ดูคำตอบดิบจาก Roblox ไว้หาสาเหตุ (ไม่มีข้อมูลลับ)"""
+    out = {}
+    url = (f"https://apis.roblox.com/cloud/v2/universes/{_cfg['universe']}"
+           f"/memory-store/sorted-maps/{LIVE_MAP}/items?maxPageSize=100")
+    req = urllib.request.Request(url, headers={"x-api-key": _cfg["key"]})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            out["live"] = {"status": r.status, "body": r.read().decode()[:3000]}
+    except urllib.error.HTTPError as e:
+        out["live"] = {"status": e.code, "body": e.read().decode()[:600]}
+    except Exception as e:
+        out["live"] = {"status": None, "error": str(e)}
+    try:
+        k = _day_key(int(time.time()))
+        d = _read_day(k)
+        out["history"] = {"key": k, "rows": len(d) if isinstance(d, dict) else None}
+    except Exception as e:
+        out["history"] = {"error": str(e)}
+    return out
 
 
 _PERM_HELP = {

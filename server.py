@@ -2373,6 +2373,11 @@ class Handler(BaseHTTPRequestHandler):
                 print(f"[joins error] {e}")
                 self._json(500, {"message": str(e)})
             return
+        if parsed.path == "/api/joins/diag":  # (2026-12-09) หาสาเหตุคนในเซิร์ฟไม่ขึ้น
+            if not (self._check_auth() or self._check_view()):
+                self._json(401, {"message": "Unauthorized"}); return
+            self._json(200, JN.diag())
+            return
         if parsed.path == "/api/joins/groups":  # (2026-12-09) เข้ากลุ่ม TangsanSoulland แล้วหรือยัง (จำไว้ 10 นาที)
             if not (self._check_auth() or self._check_view()):
                 self._json(401, {"message": "Unauthorized"}); return

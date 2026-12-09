@@ -209,6 +209,9 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px}
 .b-reserved{background:#f1ecfb;color:#6b4fa3}
 .b-first{background:#fff4d6;color:#b7791f}
 .b-live{background:#e3f8ec;color:#1f9d55}
+.grp{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle}
+.grp.in{background:#e3f6ec;color:#1e9e5a}
+.grp.out{background:#fdeaea;color:#d04545}
 .muted{color:#aaa;font-size:12px}
 .prow{display:flex;align-items:center;gap:12px;padding:8px 6px;border-top:1px solid #f0f2f7}
 .prow:first-of-type{border-top:none}
@@ -259,7 +262,7 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px}
 const BLANK='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
 const TOKEN='__VIEW_TOKEN__'.startsWith('__')?'':'__VIEW_TOKEN__' // (2026-12-09) เปิดจากลิงก์ลับ /joins/<token> = ไม่ต้องใส่รหัส
 let PW=localStorage.getItem('ph_joins_pw')||''
-let D={servers:[],list:[],now:0},TAB='live',RANGE=0,KIND='',AV={},avPending=new Set()
+let D={servers:[],list:[],now:0},TAB='live',RANGE=0,KIND='',AV={},avPending=new Set(),GRP={},grpPending=new Set()
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const pad=n=>String(n).padStart(2,'0')
 function thDay(ts){const d=new Date(ts*1000);return d.toLocaleDateString('th-TH',{weekday:'short',day:'numeric',month:'short',year:'numeric'})}
@@ -271,6 +274,8 @@ function copyName(txt,btn){const done=()=>{const o=btn.textContent;btn.textConte
  const fb=()=>{const t=document.createElement('textarea');t.value=txt;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(e){}t.remove();done()}
  if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(txt).then(done,fb);else fb()}
 function acts(u,n){return `<div class="acts"><button class="rbtn2" onclick="copyName('${esc(n||u)}',this)">📋 คัดลอก username</button><a class="rbtn2" href="https://www.roblox.com/users/${u}/profile" target="_blank" rel="noopener">👤 โปรไฟล์</a></div>`}
+// (2026-12-09) ป้ายเข้ากลุ่ม TangsanSoulland แล้วหรือยัง (เหมือนหน้าค่าคอม)
+function grpTag(u){const g=GRP[u];return `<span class="grpTag" data-u="${u}">${g===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(g===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</span>`}
 function avImg(u){return `<img class="av" data-u="${u}" src="${AV[u]||BLANK}">`}
 function onlineSet(){const s=new Map();(D.servers||[]).forEach(v=>(v.p||[]).forEach(p=>s.set(p.u+'|'+v.j,1)));return s}
 
@@ -306,9 +311,9 @@ function renderLive(){
  if(!sv.length){el.innerHTML='<div class="card empty">ตอนนี้ยังไม่มีใครอยู่ในเซิร์ฟ (ไม่นับตัวคุณ)</div>';return}
  el.innerHTML=sv.map((s,i)=>`<div class="card"><div class="srvHead"><b>เซิร์ฟ ${i+1}</b>${kindBadge(s.k,s.pn)}<span class="badge b-live">${s.p.length} คน</span>
   <span class="muted">${s.st?'เปิดมา '+dur(now-s.st):''}${s.up?' · อัปเดต '+dur(now-s.up)+'ที่แล้ว':''}</span></div>
-  ${s.p.slice().sort((a,b)=>a.t-b.t).map(p=>`<div class="prow">${avImg(p.u)}<div class="pinfo"><div class="pname">${esc(p.d||p.n)}</div><div class="puser">@${esc(p.n)} · ID ${p.u}</div></div>
+  ${s.p.slice().sort((a,b)=>a.t-b.t).map(p=>`<div class="prow">${avImg(p.u)}<div class="pinfo"><div class="pname">${esc(p.d||p.n)}${grpTag(p.u)}</div><div class="puser">@${esc(p.n)} · ID ${p.u}</div></div>
    <div class="pmeta">เข้ามา ${hm(p.t)}<div class="muted">อยู่มา ${dur(now-p.t)}</div></div>${acts(p.u,p.n)}</div>`).join('')}</div>`).join('')
- fetchAv(sv.flatMap(s=>s.p.map(p=>p.u)))}
+ fetchAv(sv.flatMap(s=>s.p.map(p=>p.u)));fetchGrp(sv.flatMap(s=>s.p.map(p=>p.u)))}
 function renderHist(){
  const el=document.getElementById('histBody')
  if(D.histError){el.innerHTML='<div class="err">⚠️ '+esc(D.histError)+'</div>';return}
@@ -325,19 +330,25 @@ function renderHist(){
   if(day!==lastDay){if(open)html+='</div>';html+=`<div class="dayHead">📅 ${day}</div><div class="card">`;open=true;lastDay=day}
   const still=!e.l&&on.has(e.u+'|'+e.j)
   const out=e.l?'ออก '+hm(e.l)+' · อยู่ '+dur(e.l-e.t):(still?'<span class="badge b-live">ยังอยู่ในเซิร์ฟ</span>':'<span class="muted">ไม่ทราบเวลาออก</span>')
-  html+=`<div class="prow">${avImg(e.u)}<div class="pinfo"><div class="pname">${esc(e.d||e.n)} ${e.f?'<span class="badge b-first">✨ ครั้งแรก</span>':''}</div>
+  html+=`<div class="prow">${avImg(e.u)}<div class="pinfo"><div class="pname">${esc(e.d||e.n)}${grpTag(e.u)} ${e.f?'<span class="badge b-first">✨ ครั้งแรก</span>':''}</div>
    <div class="puser">@${esc(e.n)} · ID ${e.u}${e.c?' · เข้ามาแล้ว '+e.c+' ครั้ง':''} · ${kindBadge(e.k,e.pn)}</div></div>
    <div class="pmeta">เข้า ${hm(e.t)}<div class="muted">${out}</div></div>${acts(e.u,e.n)}</div>`}
  if(open)html+='</div>'
  if(list.length>shown.length)html+=`<div class="muted" style="text-align:center;margin:10px">แสดง ${shown.length} จาก ${list.length} รายการ — พิมพ์ค้นหาเพื่อหาคนที่ต้องการ</div>`
  el.innerHTML=html
- fetchAv(shown.map(e=>e.u))}
+ fetchAv(shown.map(e=>e.u));fetchGrp(shown.map(e=>e.u))}
 async function fetchAv(ids){
  const need=[...new Set(ids)].filter(u=>!AV[u]&&!avPending.has(u))
  for(let i=0;i<need.length;i+=100){const c=need.slice(i,i+100);c.forEach(u=>avPending.add(u))
   try{const d=await api('/api/joins/avatars?ids='+c.join(','));Object.assign(AV,d||{})
    document.querySelectorAll('img.av').forEach(im=>{const u=im.dataset.u;if(AV[u]&&im.src!==AV[u])im.src=AV[u]})}catch(e){}
   c.forEach(u=>avPending.delete(u))}}
+async function fetchGrp(ids){
+ const need=[...new Set(ids)].filter(u=>GRP[u]===undefined&&!grpPending.has(u))
+ for(let i=0;i<need.length;i+=50){const c=need.slice(i,i+50);c.forEach(u=>grpPending.add(u))
+  try{const d=await api('/api/joins/groups?ids='+c.join(','));Object.assign(GRP,d||{})
+   document.querySelectorAll('.grpTag').forEach(el=>{const u=el.dataset.u;if(GRP[u]!==undefined)el.outerHTML=grpTag(u)})}catch(e){}
+  c.forEach(u=>grpPending.delete(u))}}
 load()
 setInterval(()=>{if(!document.hidden)load()},15000) // โหลดเองทุก 15 วิ (เซิร์ฟในเกมส่งข้อมูลทุก 15 วิ)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})

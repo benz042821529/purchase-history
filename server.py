@@ -2373,6 +2373,17 @@ class Handler(BaseHTTPRequestHandler):
                 print(f"[joins error] {e}")
                 self._json(500, {"message": str(e)})
             return
+        if parsed.path == "/api/joins/groups":  # (2026-12-09) เข้ากลุ่ม TangsanSoulland แล้วหรือยัง (จำไว้ 10 นาที)
+            if not (self._check_auth() or self._check_view()):
+                self._json(401, {"message": "Unauthorized"}); return
+            raw = (urllib.parse.parse_qs(parsed.query).get("ids") or [""])[0]
+            ids = [int(x) for x in raw.split(",") if x.strip().isdigit()][:50]
+            try:
+                self._json(200, {str(k): v for k, v in fetch_group_status(ids).items()})
+            except Exception as e:
+                print(f"[joins groups] {e}")
+                self._json(200, {})
+            return
         if parsed.path == "/api/joins/avatars":
             if not (self._check_auth() or self._check_view()):
                 self._json(401, {"message": "Unauthorized"}); return

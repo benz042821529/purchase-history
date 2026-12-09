@@ -183,7 +183,67 @@ def diag():
     return out
 
 
+AC_DS       = "AntiCheatLog_v1"      # (2026-12-09) ระบบกันโปร (ServerScriptService.AntiCheatServer) โหมดสังเกตการณ์
+AC_CLEAR_DS = "AntiCheatCleared_v1"  # คนที่เจ้าของกด "ล้าง (ไม่ได้โกง)" ในแมพ → { "c": { userId: เวลาที่ล้าง } }
+AC_TTL      = 30
+
+
+def _read_entry(ds, key):
+    url = (f"https://apis.roblox.com/datastores/v1/universes/{_cfg['universe']}/standard-datastores/datastore/entries/entry?"
+           + urllib.parse.urlencode({"datastoreName": ds, "entryKey": key}))
+    return _get(url, "acstore")
+
+
+def anticheat():
+    """เหตุการณ์สงสัยใช้โปร 7 วัน (ซ่อนคนที่ล้างแล้ว / Studio) เรียงล่าสุดก่อน"""
+    hit = _cget("ac", AC_TTL)
+    if hit is not None:
+        return hit
+    now = int(time.time())
+    keys = [_day_key(now - i * 86400) for i in range(KEEP_DAYS)]
+    errs, days = [], {}
+    with ThreadPoolExecutor(max_workers=KEEP_DAYS + 1) as ex:
+        futs = {k: ex.submit(_read_entry, AC_DS, k) for k in keys}
+        fc = ex.submit(_read_entry, AC_CLEAR_DS, "c")
+        for k, f in futs.items():
+            try:
+                days[k] = f.result()
+            except OCError as e:
+                errs.append(e)
+        try:
+            cleared = fc.result() or {}
+        except OCError:
+            cleared = {}
+    if errs and len(errs) == len(keys):
+        raise errs[0]
+    if not isinstance(cleared, dict):
+        cleared = {}
+    cutoff = now - KEEP_DAYS * 86400
+    out = []
+    for data in days.values():
+        if not isinstance(data, dict):
+            continue
+        for eid, e in data.items():
+            if not isinstance(e, dict):
+                continue
+            t = e.get("t")
+            tl = e.get("tl") or t
+            if not isinstance(t, (int, float)) or t < cutoff or e.get("sk") == "studio":
+                continue
+            cl = cleared.get(str(e.get("u")))
+            if isinstance(cl, (int, float)) and tl <= cl:
+                continue
+            out.append({"id": eid, "u": e.get("u"), "n": e.get("n"), "d": e.get("d"), "t": t, "tl": tl, "k": e.get("k"),
+                        "c": e.get("c") or 1, "v": e.get("v"), "lim": e.get("lim"), "cf": e.get("cf"),
+                        "x": e.get("x"), "y": e.get("y"), "z": e.get("z"), "j": e.get("j"), "sk": e.get("sk"), "pn": e.get("pn")})
+    out.sort(key=lambda x: x["tl"], reverse=True)
+    out = out[:3000]
+    _cset("ac", out)
+    return out
+
+
 _PERM_HELP = {
+    "acstore": "API Key ยังไม่มีสิทธิ์อ่าน DataStore ระบบกันโปร (AntiCheatLog_v1 / AntiCheatCleared_v1)",
     "datastore": "API Key ยังไม่มีสิทธิ์อ่าน DataStore ประวัติคนเข้า (JoinLog_v1)",
     "memorystore": "API Key ยังไม่มีสิทธิ์อ่าน MemoryStore คนในเซิร์ฟ (JoinLogLive_v1)",
 }
@@ -202,6 +262,11 @@ def payload(mode):
             out["list"] = history()
         except OCError as e:
             out["histError"] = _PERM_HELP[e.what] if e.code in (401, 403) else f"อ่านประวัติไม่สำเร็จ ({e})"
+    if mode in ("both", "ac"):
+        try:
+            out["ac"] = anticheat()
+        except OCError as e:
+            out["acError"] = _PERM_HELP[e.what] if e.code in (401, 403) else f"อ่านรายงานกันโปรไม่สำเร็จ ({e})"
     return out
 
 
@@ -235,6 +300,14 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px}
 .grp{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle}
 .grp.in{background:#e3f6ec;color:#1e9e5a}
 .grp.out{background:#fdeaea;color:#d04545}
+.b-red{background:#fde2e4;color:#c0392b}
+.b-yel{background:#fff4d6;color:#b7791f}
+.card.redc{border-color:#f5b5b5}
+details.evs{margin:4px 0 2px 52px}
+details.evs summary{cursor:pointer;color:#4f8ef7;font-size:12px;font-weight:700}
+.evrow{font-size:12px;color:#444;padding:5px 9px;background:#f7f8fc;border-radius:7px;margin-top:4px;line-height:1.5}
+.note{background:#fffbea;border:1px solid #f3e3a8;color:#8a6d1a;border-radius:10px;padding:10px 12px;font-size:12px;margin-bottom:12px;line-height:1.6}
+select.ksel{padding:8px 10px;border:1.5px solid #e4e6ef;border-radius:9px;font-size:12px;background:#fff;color:#555}
 .muted{color:#aaa;font-size:12px}
 .prow{display:flex;align-items:center;gap:12px;padding:8px 6px;border-top:1px solid #f0f2f7}
 .prow:first-of-type{border-top:none}
@@ -273,18 +346,27 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px}
 <div class="stat"><div class="val" id="sNew" style="color:#b7791f">-</div><div class="lbl">มาครั้งแรกวันนี้</div></div>
 <div class="stat"><div class="val" id="sWeek" style="color:#6b4fa3">-</div><div class="lbl">คนเข้า 7 วัน (ไม่ซ้ำ)</div></div>
 </div>
-<div class="tabs"><button class="tab active" id="tLive" onclick="setTab('live')">🟢 อยู่ในเซิร์ฟตอนนี้</button><button class="tab" id="tHist" onclick="setTab('hist')">🕘 ประวัติคนเข้า</button></div>
+<div class="tabs"><button class="tab active" id="tLive" onclick="setTab('live')">🟢 อยู่ในเซิร์ฟตอนนี้</button><button class="tab" id="tHist" onclick="setTab('hist')">🕘 ประวัติคนเข้า</button><button class="tab" id="tAc" onclick="setTab('ac')">🚨 สงสัยใช้โปร <span id="acN"></span></button></div>
 <div id="vLive"><div class="card empty">⏳ กำลังโหลด...</div></div>
 <div id="vHist" style="display:none">
 <div class="filters"><input id="q" placeholder="ค้นหาชื่อ / username / User ID..." oninput="renderHist()">
 <button class="qbtn rng active" onclick="setRange(0,this)">ทั้งหมด</button><button class="qbtn rng" onclick="setRange(1,this)">วันนี้</button><button class="qbtn rng" onclick="setRange(2,this)">เมื่อวาน</button>
 <button class="qbtn kf active" onclick="setKind('',this)">ทุกเซิร์ฟ</button><button class="qbtn kf" onclick="setKind('private',this)">เซิร์ฟส่วนตัว</button><button class="qbtn kf" onclick="setKind('first',this)">มาครั้งแรก</button></div>
 <div id="histBody"><div class="card empty">⏳ กำลังโหลด...</div></div></div>
+<div id="vAc" style="display:none">
+<div class="note">👀 <b>โหมดสังเกตการณ์</b> — ระบบจับแล้วบันทึกอย่างเดียว ยังไม่ลงโทษใคร · ไม่นับคุณ/ซับแอดมิน และคนที่โดนแกล้งหรือโดนเอฟเฟกต์โดเนท · 🔴 = น่าจะโปรแน่ · 🟡 = น่าสงสัย (อาจแค่เน็ตแลค) · กด "ล้าง (ไม่ได้โกง)" ได้ในหน้าต่าง 🚨 ในแมพ</div>
+<div class="filters"><input id="qa" placeholder="ค้นหาชื่อ / username / User ID..." oninput="renderAc()">
+<button class="qbtn ar active" onclick="setAc('all',this)">ทั้งหมด</button><button class="qbtn ar" onclick="setAc('red',this)">🔴 เท่านั้น</button><button class="qbtn ar" onclick="setAc('today',this)">วันนี้</button><button class="qbtn ar" onclick="setAc('online',this)">ยังอยู่ในเซิร์ฟ</button>
+<select class="ksel" id="acKind" onchange="renderAc()"><option value="">ทุกชนิด</option><option value="speed">⚡ วิ่งเร็ว</option><option value="teleport">🌀 วาร์ป</option><option value="fly">🕊️ บิน</option><option value="jump">🦘 กระโดดสูง</option><option value="noclip">🧱 ทะลุกำแพง</option><option value="parts">👻 ตัวละครผิดปกติ/หายตัว</option><option value="fling">🌪️ หมุน/ดีดคน</option></select></div>
+<div id="acBody"><div class="card empty">⏳ กำลังโหลด...</div></div></div>
 </div>
 <script>
 const BLANK='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
 const TOKEN='__VIEW_TOKEN__'.startsWith('__')?'':'__VIEW_TOKEN__' // (2026-12-09) เปิดจากลิงก์ลับ /joins/<token> = ไม่ต้องใส่รหัส
 let PW=localStorage.getItem('ph_joins_pw')||''
+let ACF='all'
+const ACK={speed:['⚡','วิ่งเร็ว'],teleport:['🌀','วาร์ป'],fly:['🕊️','บิน'],jump:['🦘','กระโดดสูง'],noclip:['🧱','ทะลุกำแพง'],parts:['👻','ตัวละครผิดปกติ/หายตัว'],fling:['🌪️','หมุน/ดีดคน']}
+const ACORDER=['speed','teleport','fly','jump','noclip','parts','fling']
 let D={servers:[],list:[],now:0},TAB='live',RANGE=0,KIND='',AV={},avPending=new Set(),GRP={},grpPending=new Set()
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const pad=n=>String(n).padStart(2,'0')
@@ -307,8 +389,33 @@ function showLogin(){document.getElementById('login').style.display='flex';setTi
 async function login(){PW=document.getElementById('pw').value;const r=await fetch('/api/auth',{headers:{'X-Password':PW}});
  if(r.ok){localStorage.setItem('ph_joins_pw',PW);document.getElementById('login').style.display='none';load(true)}else document.getElementById('lerr').textContent='รหัสผ่านไม่ถูกต้อง'}
 function logout(){localStorage.removeItem('ph_joins_pw');PW='';if(!TOKEN)showLogin()}
-function setTab(t){TAB=t;document.getElementById('tLive').classList.toggle('active',t==='live');document.getElementById('tHist').classList.toggle('active',t==='hist');
- document.getElementById('vLive').style.display=t==='live'?'':'none';document.getElementById('vHist').style.display=t==='hist'?'':'none'}
+function setTab(t){TAB=t;[['live','tLive','vLive'],['hist','tHist','vHist'],['ac','tAc','vAc']].forEach(([k,b,v])=>{document.getElementById(b).classList.toggle('active',t===k);document.getElementById(v).style.display=t===k?'':'none'})}
+function setAc(f,b){ACF=f;document.querySelectorAll('.ar').forEach(x=>x.classList.remove('active'));b.classList.add('active');renderAc()}
+function acVal(e){const v=Number(e.v)||0,l=e.lim!=null?Number(e.lim):null
+ switch(e.k){case'speed':return 'เร็วสุด '+Math.floor(v)+' studs/วิ'+(l?' (เกณฑ์ '+Math.floor(l)+')':'');case'teleport':return 'ไกล '+Math.floor(v)+' studs ในครั้งเดียว';case'fly':return 'ลอยไม่มีพื้น '+v.toFixed(1)+' วิ';case'jump':return 'สูง '+Math.floor(v)+' studs'+(l?' (เกณฑ์ '+Math.floor(l)+')':'');case'noclip':return 'เดินทะลุกำแพงทึบ';case'parts':return 'ชิ้นส่วนตัวละครหาย/หัวหลุดจากตัว';case'fling':return 'หมุน '+Math.floor(v)+' rad/วิ'}return String(v)}
+function renderAc(){
+ const el=document.getElementById('acBody')
+ if(D.acError){el.innerHTML='<div class="err">⚠️ '+esc(D.acError)+'</div>';return}
+ const ac=D.ac||[],q=document.getElementById('qa').value.trim().toLowerCase(),kind=document.getElementById('acKind').value
+ const onl=new Set();(D.servers||[]).forEach(s=>(s.p||[]).forEach(p=>onl.add(p.u)))
+ const groups=new Map()
+ for(const e of ac){
+  if(ACF==='red'&&e.cf!=='r')continue
+  if(ACF==='today'&&e.tl<dayStart(0))continue
+  if(ACF==='online'&&!onl.has(e.u))continue
+  if(kind&&e.k!==kind)continue
+  if(q&&!(String(e.n||'')+' '+String(e.d||'')+' '+e.u).toLowerCase().includes(q))continue
+  let g=groups.get(e.u);if(!g){g={u:e.u,n:e.n,d:e.d,evs:[],kinds:{},red:false,total:0,tl:0};groups.set(e.u,g)}
+  g.evs.push(e);g.kinds[e.k]=(g.kinds[e.k]||0)+(e.c||1);g.total+=(e.c||1);if(e.cf==='r')g.red=true;if(e.tl>g.tl)g.tl=e.tl}
+ const arr=[...groups.values()].sort((a,b)=>(a.red!==b.red)?(a.red?-1:1):b.tl-a.tl)
+ if(!arr.length){el.innerHTML='<div class="card empty">'+(ac.length?'ไม่มีคนที่ตรงกับที่ค้น/กรอง':'ยังไม่พบใครใช้โปร 🎉 (เก็บย้อนหลัง 7 วัน)')+'</div>';return}
+ el.innerHTML=arr.slice(0,200).map(g=>{
+  const kinds=ACORDER.filter(k=>g.kinds[k]).map(k=>ACK[k][0]+' '+ACK[k][1]+' '+g.kinds[k]).join(' · ')
+  const evs=g.evs.slice(0,40).map(e=>{const k=ACK[e.k]||['❓',e.k];return `<div class="evrow">${e.cf==='r'?'🔴':'🟡'} ${thDay(e.tl)} ${hm(e.tl)} · ${k[0]} ${k[1]}${(e.c||1)>1?' ×'+e.c:''} · ${esc(acVal(e))} · ${kindBadge(e.sk,e.pn)}${e.x!=null?' · ตำแหน่ง ('+e.x+', '+e.y+', '+e.z+')':''}</div>`}).join('')
+  return `<div class="card${g.red?' redc':''}"><div class="prow">${avImg(g.u)}<div class="pinfo"><div class="pname">${esc(g.d||g.n)}${grpTag(g.u)} <span class="badge ${g.red?'b-red':'b-yel'}">${g.red?'🔴 น่าจะโปร':'🟡 น่าสงสัย'}</span>${onl.has(g.u)?' <span class="badge b-live">ยังอยู่ในเซิร์ฟ</span>':''}</div>
+   <div class="puser">@${esc(g.n)} · ID ${g.u} · ${kinds}</div></div><div class="pmeta">ล่าสุด ${hm(g.tl)}<div class="muted">${thDay(g.tl)} · รวม ${g.total} ครั้ง</div></div>${acts(g.u,g.n)}</div>
+   <details class="evs"><summary>ดูรายละเอียดทีละครั้ง (${g.evs.length})</summary>${evs}</details></div>`}).join('')
+ const ids=arr.slice(0,200).map(g=>g.u);fetchAv(ids);fetchGrp(ids)}
 function setRange(r,b){RANGE=r;document.querySelectorAll('.rng').forEach(x=>x.classList.remove('active'));b.classList.add('active');renderHist()}
 function setKind(k,b){KIND=k;document.querySelectorAll('.kf').forEach(x=>x.classList.remove('active'));b.classList.add('active');renderHist()}
 
@@ -326,7 +433,9 @@ function render(){
  document.getElementById('sNew').textContent=D.histError?'-':new Set(today.filter(e=>e.f).map(e=>e.u)).size
  document.getElementById('sWeek').textContent=D.histError?'-':new Set(list.map(e=>e.u)).size
  document.getElementById('upd').textContent='· ล่าสุด '+hm(D.now||Date.now()/1000)
- renderLive();renderHist()}
+ const ac=D.ac||[],nRed=new Set(ac.filter(e=>e.cf==='r').map(e=>e.u)).size,nAll=new Set(ac.map(e=>e.u)).size
+ document.getElementById('acN').textContent=D.acError?'':(nAll?'('+nAll+(nRed?' · 🔴'+nRed:'')+')':'')
+ renderLive();renderHist();renderAc()}
 function renderLive(){
  const el=document.getElementById('vLive')
  if(D.liveError){el.innerHTML='<div class="err">⚠️ '+esc(D.liveError)+'</div>';return}

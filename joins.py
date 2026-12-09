@@ -147,7 +147,7 @@ def live():
                 ps = list(ps.values())
             if not isinstance(ps, list) or not ps or v.get("k") == "studio":
                 continue
-            ps = [p for p in ps if isinstance(p, dict) and p.get("u") != _cfg["owner"]]
+            ps = [p for p in ps if isinstance(p, dict)]  # (2026-12-09) คนในเซิร์ฟตอนนี้นับเจ้าของด้วย (ประวัติยังไม่นับ)
             if not ps:
                 continue
             servers.append({"j": v.get("j"), "k": v.get("k"), "po": v.get("po"), "pn": v.get("pn"),
@@ -241,7 +241,7 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px}
 <div id="lerr" style="color:#c0392b;font-size:12px;margin-top:8px"></div></div></div>
 <div class="wrap">
 <div class="top"><div><h1>👥 คนในเซิร์ฟ & ประวัติคนเข้า</h1>
-<div class="sub">แมพ รวมมิจของtangsan · รวมเซิร์ฟส่วนตัว · ไม่นับตัวคุณเอง · เก็บย้อนหลัง 7 วัน · อัปเดตเองทุก 15 วิ <span id="upd"></span></div></div>
+<div class="sub">แมพ รวมมิจของtangsan · รวมเซิร์ฟส่วนตัว · ประวัติไม่นับตัวคุณเอง · เก็บย้อนหลัง 7 วัน · อัปเดตเองทุก 15 วิ <span id="upd"></span></div></div>
 <div style="display:flex;gap:8px"><button class="qbtn" onclick="load(true)">🔄 โหลดใหม่</button></div></div>
 <div class="stats">
 <div class="stat"><div class="val" id="sOnline">-</div><div class="lbl">ออนไลน์ตอนนี้</div></div>
@@ -308,7 +308,7 @@ function renderLive(){
  const el=document.getElementById('vLive')
  if(D.liveError){el.innerHTML='<div class="err">⚠️ '+esc(D.liveError)+'</div>';return}
  const sv=D.servers||[],now=D.now
- if(!sv.length){el.innerHTML='<div class="card empty">ตอนนี้ยังไม่มีใครอยู่ในเซิร์ฟ (ไม่นับตัวคุณ)</div>';return}
+ if(!sv.length){el.innerHTML='<div class="card empty">ตอนนี้ยังไม่มีใครอยู่ในเซิร์ฟ</div>';return}
  el.innerHTML=sv.map((s,i)=>`<div class="card"><div class="srvHead"><b>เซิร์ฟ ${i+1}</b>${kindBadge(s.k,s.pn)}<span class="badge b-live">${s.p.length} คน</span>
   <span class="muted">${s.st?'เปิดมา '+dur(now-s.st):''}${s.up?' · อัปเดต '+dur(now-s.up)+'ที่แล้ว':''}</span></div>
   ${s.p.slice().sort((a,b)=>a.t-b.t).map(p=>`<div class="prow">${avImg(p.u)}<div class="pinfo"><div class="pname">${esc(p.d||p.n)}${grpTag(p.u)}</div><div class="puser">@${esc(p.n)} · ID ${p.u}</div></div>

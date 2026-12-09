@@ -2,7 +2,7 @@
 # อ่านข้อมูลชุดเดียวกับหน้าต่างประวัติคนเข้าในแมพ (ServerScriptService.JoinLogServer) — ไม่ต้องแก้อะไรในเกม
 #   • ประวัติ 7 วัน  : DataStore  JoinLog_v1      คีย์ d_YYYYMMDD (เวลาไทย) → { sid: {u,n,d,t,l,j,k,po,pn,c,f} }
 #   • คนในเซิร์ฟตอนนี้: MemoryStore JoinLogLive_v1  คีย์ JobId → {j,k,po,pn,st,up,p=[{u,n,d,t}]} (เซิร์ฟส่งทุก 15 วิ หมดอายุ 2 นาที)
-# เฉพาะเจ้าของ (ต้องใส่รหัสเว็บ X-Password) — ลิงก์ token ของหน้าค่าคอมเปิดหน้านี้ไม่ได้
+# เข้าได้ 2 ทาง: /joins/<VIEW_TOKEN> (ลิงก์ลับเดียวกับหน้าค่าคอม ไม่ต้องใส่รหัส) หรือ /joins + รหัสเว็บ
 import json, time, threading, urllib.request, urllib.parse, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 
@@ -238,8 +238,8 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px}
 <div id="lerr" style="color:#c0392b;font-size:12px;margin-top:8px"></div></div></div>
 <div class="wrap">
 <div class="top"><div><h1>👥 คนในเซิร์ฟ & ประวัติคนเข้า</h1>
-<div class="sub">แมพ รวมมิจของtangsan · รวมเซิร์ฟส่วนตัว · ไม่นับตัวคุณเอง · เก็บย้อนหลัง 7 วัน · อัปเดตเองทุก 30 วิ <span id="upd"></span></div></div>
-<div style="display:flex;gap:8px"><button class="qbtn" onclick="load(true)">🔄 โหลดใหม่</button><button class="qbtn" onclick="logout()">ออกจากระบบ</button></div></div>
+<div class="sub">แมพ รวมมิจของtangsan · รวมเซิร์ฟส่วนตัว · ไม่นับตัวคุณเอง · เก็บย้อนหลัง 7 วัน · อัปเดตเองทุก 15 วิ <span id="upd"></span></div></div>
+<div style="display:flex;gap:8px"><button class="qbtn" onclick="load(true)">🔄 โหลดใหม่</button></div></div>
 <div class="stats">
 <div class="stat"><div class="val" id="sOnline">-</div><div class="lbl">ออนไลน์ตอนนี้</div></div>
 <div class="stat"><div class="val" id="sServers">-</div><div class="lbl">เซิร์ฟที่มีคน</div></div>
@@ -248,15 +248,16 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px}
 <div class="stat"><div class="val" id="sWeek" style="color:#6b4fa3">-</div><div class="lbl">คนเข้า 7 วัน (ไม่ซ้ำ)</div></div>
 </div>
 <div class="tabs"><button class="tab active" id="tLive" onclick="setTab('live')">🟢 อยู่ในเซิร์ฟตอนนี้</button><button class="tab" id="tHist" onclick="setTab('hist')">🕘 ประวัติคนเข้า</button></div>
-<div id="vLive"></div>
+<div id="vLive"><div class="card empty">⏳ กำลังโหลด...</div></div>
 <div id="vHist" style="display:none">
 <div class="filters"><input id="q" placeholder="ค้นหาชื่อ / username / User ID..." oninput="renderHist()">
 <button class="qbtn rng active" onclick="setRange(0,this)">ทั้งหมด</button><button class="qbtn rng" onclick="setRange(1,this)">วันนี้</button><button class="qbtn rng" onclick="setRange(2,this)">เมื่อวาน</button>
 <button class="qbtn kf active" onclick="setKind('',this)">ทุกเซิร์ฟ</button><button class="qbtn kf" onclick="setKind('private',this)">เซิร์ฟส่วนตัว</button><button class="qbtn kf" onclick="setKind('first',this)">มาครั้งแรก</button></div>
-<div id="histBody"></div></div>
+<div id="histBody"><div class="card empty">⏳ กำลังโหลด...</div></div></div>
 </div>
 <script>
 const BLANK='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
+const TOKEN='__VIEW_TOKEN__'.startsWith('__')?'':'__VIEW_TOKEN__' // (2026-12-09) เปิดจากลิงก์ลับ /joins/<token> = ไม่ต้องใส่รหัส
 let PW=localStorage.getItem('ph_joins_pw')||''
 let D={servers:[],list:[],now:0},TAB='live',RANGE=0,KIND='',AV={},avPending=new Set()
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -273,18 +274,18 @@ function acts(u,n){return `<div class="acts"><button class="rbtn2" onclick="copy
 function avImg(u){return `<img class="av" data-u="${u}" src="${AV[u]||BLANK}">`}
 function onlineSet(){const s=new Map();(D.servers||[]).forEach(v=>(v.p||[]).forEach(p=>s.set(p.u+'|'+v.j,1)));return s}
 
-async function api(path){const r=await fetch(path,{headers:{'X-Password':PW}});if(r.status===401){showLogin();throw new Error('401')}return r.json()}
+async function api(path){const r=await fetch(path,{headers:TOKEN?{'X-View-Token':TOKEN}:{'X-Password':PW}});if(r.status===401){showLogin();throw new Error('401')}return r.json()}
 function showLogin(){document.getElementById('login').style.display='flex';setTimeout(()=>document.getElementById('pw').focus(),50)}
 async function login(){PW=document.getElementById('pw').value;const r=await fetch('/api/auth',{headers:{'X-Password':PW}});
  if(r.ok){localStorage.setItem('ph_joins_pw',PW);document.getElementById('login').style.display='none';load(true)}else document.getElementById('lerr').textContent='รหัสผ่านไม่ถูกต้อง'}
-function logout(){localStorage.removeItem('ph_joins_pw');PW='';showLogin()}
+function logout(){localStorage.removeItem('ph_joins_pw');PW='';if(!TOKEN)showLogin()}
 function setTab(t){TAB=t;document.getElementById('tLive').classList.toggle('active',t==='live');document.getElementById('tHist').classList.toggle('active',t==='hist');
  document.getElementById('vLive').style.display=t==='live'?'':'none';document.getElementById('vHist').style.display=t==='hist'?'':'none'}
 function setRange(r,b){RANGE=r;document.querySelectorAll('.rng').forEach(x=>x.classList.remove('active'));b.classList.add('active');renderHist()}
 function setKind(k,b){KIND=k;document.querySelectorAll('.kf').forEach(x=>x.classList.remove('active'));b.classList.add('active');renderHist()}
 
 let loading=false
-async function load(){if(!PW){showLogin();return}if(loading)return;loading=true
+async function load(){if(!PW&&!TOKEN){showLogin();return}if(loading)return;loading=true
  try{const d=await api('/api/joins?mode=both');D=d;render()}catch(e){if(e.message!=='401')document.getElementById('vLive').innerHTML='<div class="err">โหลดไม่สำเร็จ: '+esc(e.message)+'</div>'}
  finally{loading=false}}
 function render(){
@@ -338,7 +339,7 @@ async function fetchAv(ids){
    document.querySelectorAll('img.av').forEach(im=>{const u=im.dataset.u;if(AV[u]&&im.src!==AV[u])im.src=AV[u]})}catch(e){}
   c.forEach(u=>avPending.delete(u))}}
 load()
-setInterval(()=>{if(!document.hidden)load()},30000)
+setInterval(()=>{if(!document.hidden)load()},15000) // โหลดเองทุก 15 วิ (เซิร์ฟในเกมส่งข้อมูลทุก 15 วิ)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})
 </script></body></html>
 """

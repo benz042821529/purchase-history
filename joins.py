@@ -338,7 +338,7 @@ select.ksel{padding:8px 10px;border:1.5px solid #e4e6ef;border-radius:9px;font-s
 <div class="wrap">
 <div class="top"><div><h1>👥 คนในเซิร์ฟ & ประวัติคนเข้า</h1>
 <div class="sub">แมพ รวมมิจของtangsan · รวมเซิร์ฟส่วนตัว · ประวัติไม่นับตัวคุณเอง · เก็บย้อนหลัง 7 วัน · อัปเดตเองทุก 15 วิ <span id="upd"></span></div></div>
-<div style="display:flex;gap:8px"><button class="qbtn" onclick="load(true)">🔄 โหลดใหม่</button></div></div>
+<div style="display:flex;gap:8px"><a class="qbtn" href="/admin" target="_blank" style="text-decoration:none;background:#9b5de5;border-color:#9b5de5;color:#fff">🛡️ แผงแอดมิน (สั่งคำสั่ง)</a><button class="qbtn" onclick="load(true)">🔄 โหลดใหม่</button></div></div>
 <div class="stats">
 <div class="stat"><div class="val" id="sOnline">-</div><div class="lbl">ออนไลน์ตอนนี้</div></div>
 <div class="stat"><div class="val" id="sServers">-</div><div class="lbl">เซิร์ฟที่มีคน</div></div>

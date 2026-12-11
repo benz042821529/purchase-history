@@ -2201,6 +2201,8 @@ import friend_outfits as FO
 import news as NEWS  # (2026-11-24) ข่าว Roblox ให้แมพ: GET /api/news
 import joins as JN  # (2026-12-09) คนในเซิร์ฟ + ประวัติคนเข้า (เจ้าของเท่านั้น): GET /joins
 JN.setup(API_KEY, UNIVERSE_ID, OWNER_ID)
+import admin as ADM  # (2026-12-11) แผงแอดมินบนเว็บ: /admin (สั่งคำสั่ง Vantage เข้าแมพ · รหัสเว็บเท่านั้น)
+ADM.setup((os.environ.get("adminpanel") or os.environ.get("ADMINPANEL") or os.environ.get("ROBLOX_API_KEY") or "").strip() or API_KEY, UNIVERSE_ID, OWNER_ID)  # key ใหม่บน Render ชื่อ adminpanel
 FO.init(roblox_get=roblox_get, fetch_item_details=fetch_item_details, base=BASE,
         cache_get=cache_get, cache_set=cache_set, catalog_batch=catalog_items_batch)
 
@@ -2218,8 +2220,45 @@ class Handler(BaseHTTPRequestHandler):
     def _check_view(self):
         return token_ok(self.headers.get("X-View-Token", ""))
 
+    def _admin_ok(self):
+        """(2026-12-11) แผงแอดมิน: รหัสเว็บเท่านั้น (ลิงก์ลับใช้ไม่ได้) · ผิด 5 ครั้ง = ล็อก 10 นาที · รหัสเริ่มต้น 'admin' = ปิดไว้"""
+        ip = self._client_ip()
+        if ADM.locked(ip):
+            self._json(423, {"message": "ใส่รหัสผิดหลายครั้ง รอ 10 นาทีแล้วลองใหม่"}); return False
+        if not PASSWORD or PASSWORD == "admin":
+            self._json(401, {"message": "ตั้งรหัส PASSWORD บน Render ก่อน (ห้ามใช้ admin)"}); return False
+        given = self.headers.get("X-Password", "")
+        if not (given.isascii() and hmac.compare_digest(given.encode(), PASSWORD.encode())):
+            ADM.note_fail(ip)
+            self._json(401, {"message": "รหัสผ่านไม่ถูกต้อง"}); return False
+        ADM.note_ok(ip)
+        return True
+
+    def _body(self, limit=20000):
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            return json.loads(self.rfile.read(min(n, limit)).decode() or "{}")
+        except Exception:
+            return {}
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path in ("/api/admin/run", "/api/admin/ban"):  # (2026-12-11) แผงแอดมิน
+            if not self._admin_ok():
+                return
+            body = self._body()
+            try:
+                if parsed.path == "/api/admin/run":
+                    self._json(200, {"id": ADM.publish(str(body.get("line") or ""), str(body.get("job") or ""))})
+                else:
+                    secs = int(body.get("seconds") or 0)
+                    self._json(200, ADM.ban(str(body.get("user") or ""), secs, str(body.get("reason") or ""), bool(body.get("unban"))))
+            except ValueError as e:
+                self._json(400, {"message": str(e)})
+            except Exception as e:
+                print(f"[admin {parsed.path}] {e}")
+                self._json(500, {"message": str(e)})
+            return
         if parsed.path.startswith("/api/fo/"):
             if not FO.rate_ok(self._client_ip()):
                 self._json(429, {"message": "ขอถี่เกินไป รอสักครู่แล้วลองใหม่"}); return
@@ -2362,6 +2401,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
+            return
+        if parsed.path in ("/admin", "/admin/"):  # (2026-12-11) แผงแอดมิน (หน้าเว็บ · ข้อมูลต้องใส่รหัส)
+            b = ADM.ADMIN_HTML.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html;charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if parsed.path in ("/api/admin/servers", "/api/admin/result", "/api/admin/history"):
+            if not self._admin_ok():
+                return
+            q = urllib.parse.parse_qs(parsed.query)
+            try:
+                if parsed.path == "/api/admin/servers":
+                    self._json(200, {"servers": ADM.servers()})
+                elif parsed.path == "/api/admin/result":
+                    mid = (q.get("id") or [""])[0][:40]
+                    jobs = (q.get("jobs") or [""])[0].split(",")
+                    self._json(200, {"results": ADM.results(mid, jobs)})
+                else:
+                    self._json(200, {"history": ADM.history()})
+            except Exception as e:
+                print(f"[admin {parsed.path}] {e}")
+                self._json(500, {"message": str(e)})
             return
         if parsed.path == "/api/joins":
             if not (self._check_auth() or self._check_view()):

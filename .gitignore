@@ -11,3 +11,6 @@ server.py.bak.*
 
 # Runtime data (local only, resets on redeploy)
 cutoffs.json
+
+# Local backups made by Claude
+.backup/

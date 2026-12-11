@@ -2202,7 +2202,7 @@ import news as NEWS  # (2026-11-24) ข่าว Roblox ให้แมพ: GET 
 import joins as JN  # (2026-12-09) คนในเซิร์ฟ + ประวัติคนเข้า (เจ้าของเท่านั้น): GET /joins
 JN.setup(API_KEY, UNIVERSE_ID, OWNER_ID)
 import admin as ADM  # (2026-12-11) แผงแอดมินบนเว็บ: /admin (สั่งคำสั่ง Vantage เข้าแมพ · รหัสเว็บเท่านั้น)
-ADM.setup((os.environ.get("adminpanel") or os.environ.get("ADMINPANEL") or os.environ.get("ROBLOX_API_KEY") or "").strip() or API_KEY, UNIVERSE_ID, OWNER_ID)  # key ใหม่บน Render ชื่อ adminpanel
+ADM.setup((next((v for k, v in os.environ.items() if k.lower() == "adminpanel" and v.strip()), "") or os.environ.get("ROBLOX_API_KEY") or "").strip() or API_KEY, UNIVERSE_ID, OWNER_ID)  # key ใหม่บน Render ชื่อ adminpanel
 FO.init(roblox_get=roblox_get, fetch_item_details=fetch_item_details, base=BASE,
         cache_get=cache_get, cache_set=cache_set, catalog_batch=catalog_items_batch)
 

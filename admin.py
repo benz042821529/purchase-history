@@ -238,7 +238,7 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 .tag.y{background:#fff1d1;color:var(--warn)}.tag.g{background:#dff5ea;color:var(--ok)}
 .acts{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
 .act{background:#fff;border:1.5px solid var(--bg3);border-radius:12px;padding:10px 8px;cursor:pointer;text-align:center;font-weight:700;font-size:13px}
-.act:hover{border-color:var(--ac)}.act .e{font-size:20px;display:block;margin-bottom:3px}.act.red{color:var(--bad)}
+.act:hover{border-color:var(--ac)}.act.live{border-color:var(--ac);background:var(--bg2);color:#6b3fb0}.act .e{font-size:20px;display:block;margin-bottom:3px}.act.red{color:var(--bad)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
 .chip{border:1.5px solid var(--bg3);background:#fff;border-radius:999px;padding:6px 12px;cursor:pointer;font-weight:700;font-size:12px;color:var(--dim)}
 .chip.on{background:var(--ac);border-color:var(--ac);color:#fff}
@@ -352,14 +352,14 @@ function renderHome(){document.getElementById('sSrv').textContent=SERVERS.length
 function pick(id){SEL=PLAYERS.find(p=>p.id===id)||null;go('players');renderPlayers()}
 function renderPlayers(){const q=document.getElementById('pSearch').value.toLowerCase();const L=document.getElementById('pList');
  const list=PLAYERS.filter(p=>!q||p.n.toLowerCase().includes(q)||p.d.toLowerCase().includes(q));
- L.innerHTML=list.map(p=>'<div class="pl'+(SEL&&SEL.id===p.id?' on':'')+'" onclick="pick('+p.id+')"><img src="'+head(p.id)+'" loading="lazy"><div style="min-width:0"><div class="n">'+esc(p.d)+'</div><div class="dim">@'+esc(p.n)+' · '+srvName(p.job)+'</div></div></div>').join('')||'<div class="empty">ไม่มีผู้เล่นออนไลน์</div>';
+ L.innerHTML=list.map(p=>'<div class="pl'+(SEL&&SEL.id===p.id?' on':'')+'" onclick="pick('+p.id+')"><img src="'+head(p.id)+'" loading="lazy"><div style="min-width:0"><div class="n">'+esc(p.d)+' '+badges(p)+'</div><div class="dim">@'+esc(p.n)+' · '+srvName(p.job)+'</div></div></div>').join('')||'<div class="empty">ไม่มีผู้เล่นออนไลน์</div>';
  const D=document.getElementById('pDetail');if(!SEL){D.innerHTML='<div class="empty">👈 เลือกผู้เล่นจากรายชื่อ<br>เพื่อดูข้อมูลและสั่งการ</div>';return}
- const p=SEL;const isOwner=p.id===8486039661;
- const G=(t,arr)=>'<h3>'+t+'</h3><div class="acts">'+arr.map(a=>'<div class="act'+(a[3]?' red':'')+'" onclick="pAct(\''+a[2].replace(/'/g,"\\'")+'\','+(a[3]?1:0)+',\''+a[1]+'\')"><span class="e">'+a[0]+'</span>'+a[1]+'</div>').join('')+'</div>';
- D.innerHTML='<div class="row"><img class="av" src="'+head(p.id)+'" style="width:56px;height:56px"><div><div style="font-size:18px;font-weight:800">'+esc(p.d)+'</div><div class="dim">@'+esc(p.n)+' · '+(p.off?'<span class="bad">ออกจากเกมแล้ว</span>':srvName(p.job))+(isOwner?' · <span class="tag">เจ้าของแมพ (ป้องกันไว้)</span>':'')+'</div></div></div>'+
- G('ดูแลเซิร์ฟ',[['👢','เตะออก','kick {n} ?เหตุผลที่เตะ',1],['🚫','แบน 1 วัน','ban {n} 1d ?เหตุผลที่แบน',1],['⛔','แบนถาวร','ban {n} perm ?เหตุผลที่แบน',1],['🔇','ปิดแชท 10 นาที','mute {n} 10m on'],['🔊','เปิดแชท','mute {n} off'],['⚠️','เตือน','warn {n} ?ข้อความเตือน'],['🧊','แช่แข็ง','freeze {n} on'],['🔥','ปล่อยแช่แข็ง','freeze {n} off'],['🔒','ขังคุก','jail {n} on'],['🔓','ปล่อยจากคุก','jail {n} off']])+
+ const p=SEL;const isOwner=p.id===8486039661;const st=new Set(p.s||[]);const T=(k,on,off)=>st.has(k)?on:off;
+ const G=(t,arr)=>'<h3>'+t+'</h3><div class="acts">'+arr.map(a=>'<div class="act'+(a[3]?' red':'')+(a[4]?' live':'')+'" onclick="pAct(\''+a[2].replace(/'/g,"\\'")+'\','+(a[3]?1:0)+',\''+a[1]+'\')"><span class="e">'+a[0]+'</span>'+a[1]+'</div>').join('')+'</div>';
+ D.innerHTML='<div class="row"><img class="av" src="'+head(p.id)+'" style="width:56px;height:56px"><div><div style="font-size:18px;font-weight:800">'+esc(p.d)+'</div><div class="dim">@'+esc(p.n)+' · '+(p.off?'<span class="bad">ออกจากเกมแล้ว</span>':srvName(p.job))+(isOwner?' · <span class="tag">เจ้าของแมพ (ป้องกันไว้)</span>':'')+'</div><div style="margin-top:4px">'+badges(p)+'</div></div></div>'+
+ G('ดูแลเซิร์ฟ',[['👢','เตะออก','kick {n} ?เหตุผลที่เตะ',1],['🚫','แบน 1 วัน','ban {n} 1d ?เหตุผลที่แบน',1],['⛔','แบนถาวร','ban {n} perm ?เหตุผลที่แบน',1],T('mute',['🔊','เปิดแชท','mute {n} off',0,1],['🔇','ปิดแชท 10 นาที','mute {n} 10m on']),['⚠️','เตือน','warn {n} ?ข้อความเตือน'],T('freeze',['🔥','ปล่อยแช่แข็ง','freeze {n} off',0,1],['🧊','แช่แข็ง','freeze {n} on']),T('jail',['🔓','ปล่อยจากคุก','jail {n} off',0,1],['🔒','ขังคุก','jail {n} on'])])+
  G('แกล้งเล่น',[['🌀','หมุนติ้ว','spin {n}'],['🚀','จรวด','rocket {n}'],['🌪️','เหวี่ยง','fling {n}'],['💣','ระเบิด','explode {n}'],['🏀','เด้งดึ๋ง','bounce {n}'],['✋','ตบ','slap {n}'],['📳','สั่นจอ','shake {n}'],['🍌','ทำให้ล้ม','trip {n}'],['⬆️','โยนขึ้นฟ้า','launch {n}'],['🪑','นั่งลง','sit {n}']])+
- G('ตัวละคร',[['❤️','เติมเลือด','heal {n}'],['💀','ฆ่า','kill {n}',1],['🔁','เกิดใหม่','respawn {n}'],['🏁','กลับจุดเกิด','spawn {n}'],['🧗','ช่วยตัวติด','unstuck {n}'],['🔄','รีจอย','rejoin {n}'],['🛡️','อมตะ เปิด/ปิด','god {n}'],['👻','ล่องหน เปิด/ปิด','invisible {n}'],['🕊️','บินได้ เปิด/ปิด','fly {n}'],['📏','ย่อ/ขยายตัว','size {n} ?ขนาด (เช่น 0.5 หรือ 2)'],['🏃','ความเร็ว','speed {n} ?ความเร็ว (ปกติ 16)']])+
+ G('ตัวละคร',[['❤️','เติมเลือด','heal {n}'],['💀','ฆ่า','kill {n}',1],['🔁','เกิดใหม่','respawn {n}'],['🏁','กลับจุดเกิด','spawn {n}'],['🧗','ช่วยตัวติด','unstuck {n}'],['🔄','รีจอย','rejoin {n}'],T('god',['🛡️','ปิดอมตะ','god {n} off',0,1],['🛡️','อมตะ','god {n} on']),T('invisible',['👻','เลิกล่องหน','invisible {n} off',0,1],['👻','ล่องหน','invisible {n} on']),T('fly',['🕊️','เลิกบิน','fly {n} off',0,1],['🕊️','ให้บินได้','fly {n} on']),T('noclip',['🧱','เลิกทะลุกำแพง','noclip {n} off',0,1],['🧱','ทะลุกำแพง','noclip {n} on']),['📏','ย่อ/ขยายตัว','size {n} ?ขนาด (เช่น 0.5 หรือ 2)'],['🏃','ความเร็ว','speed {n} ?ความเร็ว (ปกติ 16)']])+
  G('ดูข้อมูล',[['📊','ข้อมูลตัวละคร','stats {n}'],['📶','ปิง','ping {n}'],['🎂','อายุบัญชี','age {n}'],['⏱️','อยู่มานาน','joined {n}'],['📋','คำเตือน','warnings {n}'],['🗒️','โน้ตลับ','notes {n}']])+
  '<h3>ส่งข้อความส่วนตัว</h3><div class="row"><input id="pmTxt" class="in" style="flex:1" placeholder="ข้อความถึง '+esc(p.d)+'"><button class="btn pri" onclick="const v=document.getElementById(\'pmTxt\').value.trim();if(v){pRun(\'message '+esc(p.n)+' \'+v,\'ส่งข้อความ\');document.getElementById(\'pmTxt\').value=\'\'}">✉️ ส่ง</button></div>'}
 async function pAct(tpl,danger,label){if(!SEL)return;const u=SEL;let line=tpl.replace('{n}',u.n);const m=line.match(/\?(.+)$/);
@@ -369,7 +369,9 @@ async function pAct(tpl,danger,label){if(!SEL)return;const u=SEL;let line=tpl.re
  pRun(line,label)}
 function fillDefaults(line){const t=line.split(' ');const c=CMDS.find(x=>x.n===t[0]);if(!c)return line;let st='';if(c.tg&&['on','off','toggle'].includes(t[t.length-1]))st=t.pop();
  const given=t.length-1;for(let i=given;i<c.a.length;i++){const a=c.a[i];if(a.o)break;if(a.d==null)break;t.push(a.t==='duration'&&!a.d?'perm':String(a.d))}if(st)t.push(st);return t.join(' ')}
-function pRun(line,label){if(SEL.off){toast('คนนี้ออกจากเกมแล้ว',true);return}send(fillDefaults(line),SEL.job,label+' · '+SEL.d)}
+function pRun(line,label){if(SEL.off){toast('คนนี้ออกจากเกมแล้ว',true);return}send(fillDefaults(line),SEL.job,label+' · '+SEL.d);setTimeout(loadServers,3500)}
+const STH={freeze:'🧊 แช่แข็ง',mute:'🔇 ปิดแชท',jail:'🔒 ขังคุก',fly:'🕊️ บิน',noclip:'🧱 ทะลุกำแพง',god:'🛡️ อมตะ',invisible:'👻 ล่องหน'};
+function badges(p){return (p.s||[]).map(k=>'<span class="tag'+(['freeze','mute','jail'].includes(k)?' y':'')+'">'+(STH[k]||k)+'</span>').join(' ')}
 function renderCmds(){const q=document.getElementById('cSearch').value.toLowerCase();
  document.getElementById('cCats').innerHTML=CATS.map(c=>'<span class="chip'+(CAT===c[0]?' on':'')+'" onclick="CAT=\''+c[0]+'\';renderCmds()">'+c[1]+'</span>').join('');
  const list=CMDS.filter(c=>((CAT==='all'?(q||c.c!=='other'):c.c===CAT))&&(!q||c.n.includes(q)||(TH[c.n]||[''])[0].includes(q)||(TH[c.n]||['',''])[1].includes(q)));

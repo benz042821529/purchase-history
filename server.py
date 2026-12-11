@@ -1598,7 +1598,7 @@ input[type=text]::placeholder{color:#bbb}
 <body>
 
 <div style="max-width:1400px;margin:0 auto 18px">
-  <a id="joinsLink" href="/joins" target="_blank" rel="noopener" style="float:right;padding:8px 14px;background:#1a1a2e;color:#fff;border-radius:9px;font-size:13px;font-weight:700;text-decoration:none">👥 คนในเซิร์ฟ / ประวัติคนเข้า</a>
+  <a id="joinsLink" href="/admin" target="_blank" rel="noopener" style="float:right;padding:8px 14px;background:#9b5de5;color:#fff;border-radius:9px;font-size:13px;font-weight:700;text-decoration:none">🛡️ แผงจัดการ (คนในเซิร์ฟ · ประวัติคนเข้า · สั่งคำสั่ง)</a>
   <h1>ค่าคอมมิชชั่น</h1>
   <div class="sub">ค่าคอม = 40% ของยอดที่เข้าเกณฑ์ (ไม่นับไอเทมราคา 5 Robux ลงไป และ Limited) — ยอดสะสมทั้งหมด ยังไม่หักส่วนที่จ่ายไปแล้ว กดชื่อเพื่อดูรายการซื้อ</div>
 </div>
@@ -1676,7 +1676,7 @@ input[type=text]::placeholder{color:#bbb}
 
 <script>
 const TOKEN='__VIEW_TOKEN__'
-try{document.getElementById('joinsLink').href='/joins/'+TOKEN}catch(e){}
+// (2026-12-11) ปุ่มนี้ไปหน้าแผงจัดการ /admin แล้ว (ต้องใส่รหัสเว็บ)
 function pad(n){return String(n).padStart(2,'0')}
 function fmtParts(ts){
   const d=new Date(ts*1000)
@@ -2391,6 +2391,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"message": str(e)})
             return
         if parsed.path in ("/joins", "/joins/") or (parsed.path.startswith("/joins/") and token_ok(parsed.path[len("/joins/"):])):
+            # (2026-12-11) รวมเข้าแผงจัดการแล้ว → พาไป /admin (ลิงก์เก่ายังใช้ได้ แค่เด้งไปหน้าใหม่)
+            self.send_response(302)
+            self.send_header("Location", "/admin")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
             # (2026-12-09) หน้าคนในเซิร์ฟ/ประวัติคนเข้า -- /joins/<token> ไม่ต้องใส่รหัส · /joins เฉย ๆ ต้องใส่รหัสเว็บ
             html = JN.JOINS_HTML
             if parsed.path.startswith("/joins/") and len(parsed.path) > len("/joins/"):

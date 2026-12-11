@@ -218,7 +218,7 @@ main{flex:1;padding:22px 26px;min-width:0}
 h1{font-size:22px;font-weight:800}.sub{color:var(--dim);font-size:13px;margin-top:2px}
 h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spacing:.3px}
 .card{background:var(--bg1);border:1.5px solid var(--line);border-radius:16px;padding:14px}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
 .stat .l{color:var(--dim);font-size:12px;font-weight:600}.stat .v{font-size:26px;font-weight:800;margin-top:4px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .btn{border:none;border-radius:11px;padding:9px 14px;cursor:pointer;font-weight:700;background:var(--bg3);color:var(--tx);display:inline-flex;align-items:center;gap:6px}
@@ -269,8 +269,10 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <button class="nav on" data-p="home"><i>🏠</i>หน้าแรก</button>
 <button class="nav" data-p="players"><i>👥</i>ผู้เล่น</button>
 <button class="nav" data-p="cmds"><i>⌨️</i>คำสั่งทั้งหมด</button>
+<button class="nav" data-p="joins"><i>🚪</i>ประวัติคนเข้า</button>
+<button class="nav" data-p="ac"><i>🚨</i>สงสัยใช้โปร <span class="tag y" id="acN" style="margin-left:auto"></span></button>
 <button class="nav" data-p="ban"><i>🚫</i>แบน / ปลดแบน</button>
-<button class="nav" data-p="hist"><i>🕘</i>ประวัติ</button>
+<button class="nav" data-p="hist"><i>🕘</i>ประวัติคำสั่ง</button>
 <div class="me"><b>TungsanSL</b><br>Owner · สั่งจากเว็บ<br><a href="#" onclick="logout();return false" style="color:var(--ac)">ออกจากระบบ</a></div></aside>
 <main>
 <div class="mnav" id="mnav"></div>
@@ -279,7 +281,8 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <section class="page on" id="p-home">
 <div class="stats"><div class="card stat"><div class="l">🌐 เซิร์ฟที่เปิดอยู่</div><div class="v" id="sSrv">-</div></div>
 <div class="card stat"><div class="l">👥 คนออนไลน์</div><div class="v" id="sPl">-</div></div>
-<div class="card stat"><div class="l">⌨️ สั่งจากเว็บแล้ว</div><div class="v" id="sCmd">0</div></div></div>
+<div class="card stat"><div class="l">🚪 คนเข้าวันนี้ <span class="dim" id="sNew"></span></div><div class="v" id="sToday">-</div></div>
+<div class="card stat" style="cursor:pointer" onclick="go('ac')"><div class="l">🚨 สงสัยใช้โปร (7 วัน)</div><div class="v" id="sAc">-</div></div></div>
 <h3>ทางลัด · ส่งทุกเซิร์ฟ</h3>
 <div class="card"><div class="row"><input id="qMsg" class="in" style="flex:1;min-width:200px" placeholder="พิมพ์ข้อความประกาศ..." onkeydown="if(event.key==='Enter')quick('announce')">
 <button class="btn pri" onclick="quick('announce')">📢 ประกาศ</button><button class="btn" onclick="quick('alert')">🖥️ เต็มจอ</button></div>
@@ -301,6 +304,10 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <div class="card" id="cForm"><div class="empty">👈 เลือกคำสั่ง<br>กรอกตัวเลือกแล้วกดใช้ได้เลย ไม่ต้องพิมพ์</div></div>
 </div></section>
 
+<section class="page" id="p-joins"><div class="card"><div class="row"><input id="jq" class="in" style="flex:1;min-width:180px" placeholder="🔍 ค้นหาชื่อ / ID" oninput="renderJoins()"></div>
+<div class="chips" id="jFil"></div><div id="jBody"></div></div></section>
+<section class="page" id="p-ac"><div class="card"><div class="row"><input id="aq" class="in" style="flex:1;min-width:180px" placeholder="🔍 ค้นหาชื่อ / ID" oninput="renderAc()"></div>
+<div class="chips" id="aFil"></div><div id="aBody"></div></div></section>
 <section class="page" id="p-ban"><div class="card" style="max-width:560px">
 <p class="sub" style="margin-bottom:12px">แบนจริงของ Roblox ใช้ได้แม้คนนั้นไม่อยู่ในเกม · แบนเจ้าของแมพไม่ได้</p>
 <div class="f"><label>เลือกจากคนที่ออนไลน์ <span class="dim">(หรือพิมพ์ชื่อด้านล่าง ถ้าไม่อยู่ในเกม)</span></label><div class="avs" id="banAvs"></div></div>
@@ -324,12 +331,12 @@ const REASONS=['ใช้โปร','พูดจาไม่ดี','ก่อ�
 let FAV=(()=>{try{return JSON.parse(localStorage.getItem('ph_admin_fav'))||['announce','countdown','spin','rejoin']}catch(e){return ['announce','countdown','spin','rejoin']}})();let LAST=0;
 const ARGTH={player:'ผู้เล่น',reason:'เหตุผล',duration:'ระยะเวลา',message:'ข้อความ',seconds:'วินาที',label:'ชื่อตัวนับ',power:'แรง',speed:'ความเร็ว',strength:'ความแรง',damage:'ดาเมจ',bounces:'จำนวนเด้ง',amount:'จำนวน',color:'สี',team:'ชื่อทีม',tool:'ชื่อของถือ',kind:'ประเภท (info/ok/warn/error)',deadly:'ตายจริงไหม',username:'ชื่อผู้ใช้',userid:'UserId',note:'โน้ต',to:'ไปหาใคร (ชื่อ)',other:'สลับกับใคร (ชื่อ)',scale:'ขนาด',hour:'ชั่วโมง',gravity:'แรงโน้มถ่วง',distance:'ระยะ',level:'ระดับ',fov:'องศา'};
 let PW=localStorage.getItem('ph_admin_pw')||'';let SERVERS=[];let PLAYERS=[];let SEL=null;let CAT='all';let CSEL=null;let SENT=0;
-const PAGES={home:['หน้าแรก','ภาพรวมเซิร์ฟและทางลัด'],players:['ผู้เล่น','ทุกคนที่ออนไลน์ในทุกเซิร์ฟ · กดชื่อเพื่อสั่งการ'],cmds:['คำสั่งทั้งหมด','เลือกคำสั่ง กรอกตัวเลือก แล้วกดใช้'],ban:['แบน / ปลดแบน','สำหรับคนที่ไม่อยู่ในเกม'],hist:['ประวัติ','คำสั่งที่สั่งจากเว็บ (หายเมื่อเว็บรีสตาร์ท)']};
+const PAGES={home:['หน้าแรก','ภาพรวมเซิร์ฟและทางลัด'],players:['ผู้เล่น','ทุกคนที่ออนไลน์ในทุกเซิร์ฟ · กดชื่อเพื่อสั่งการ'],cmds:['คำสั่งทั้งหมด','เลือกคำสั่ง กรอกตัวเลือก แล้วกดใช้'],ban:['แบน / ปลดแบน','สำหรับคนที่ไม่อยู่ในเกม'],joins:['ประวัติคนเข้า','ใครเข้า-ออกแมพ ย้อนหลัง 7 วัน (ไม่นับคุณ)'],ac:['สงสัยใช้โปร','คนที่ระบบกันโปรจับได้ ย้อนหลัง 7 วัน'],hist:['ประวัติคำสั่ง','คำสั่งที่สั่งจากเว็บ (หายเมื่อเว็บรีสตาร์ท)']};
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function go(p){document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on',b.dataset.p===p));document.querySelectorAll('.mnav .chip').forEach(b=>b.classList.toggle('on',b.dataset.m===p));document.querySelectorAll('.page').forEach(s=>s.classList.toggle('on',s.id==='p-'+p));
- document.getElementById('title').textContent=PAGES[p][0];document.getElementById('subt').textContent=PAGES[p][1];if(p==='hist'||p==='ban')loadHist()}
+ document.getElementById('title').textContent=PAGES[p][0];document.getElementById('subt').textContent=PAGES[p][1];if(p==='hist'||p==='ban')loadHist();if(p==='joins')renderJoins();if(p==='ac')renderAc()}
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>go(b.dataset.p));
-const MI={home:'🏠',players:'👥',cmds:'⌨️',ban:'🚫',hist:'🕘'};const MS={home:'หน้าแรก',players:'ผู้เล่น',cmds:'คำสั่ง',ban:'แบน',hist:'ประวัติ'};
+const MI={home:'🏠',players:'👥',cmds:'⌨️',joins:'🚪',ac:'🚨',ban:'🚫',hist:'🕘'};const MS={home:'หน้าแรก',players:'ผู้เล่น',cmds:'คำสั่ง',joins:'คนเข้า',ac:'โปร',ban:'แบน',hist:'ประวัติ'};
 document.getElementById('mnav').innerHTML=Object.keys(PAGES).map(p=>'<button class="chip" data-m="'+p+'" onclick="go(\''+p+'\')"><i>'+MI[p]+'</i>'+MS[p]+'</button>').join('');
 function showLogin(){document.getElementById('login').style.display='flex'}
 async function api(path,opt){opt=opt||{};opt.headers=Object.assign({'X-Password':PW},opt.headers||{});const r=await fetch(path,opt);
@@ -340,19 +347,65 @@ function logout(){localStorage.removeItem('ph_admin_pw');PW='';showLogin()}
 function ago(t){const s=Math.max(0,Math.floor(Date.now()/1000-t));if(s<60)return s+' วิ';if(s<3600)return Math.floor(s/60)+' นาที';return Math.floor(s/3600)+' ชม. '+Math.floor(s%3600/60)+' นาที'}
 function srvName(job){const i=SERVERS.findIndex(s=>s.job===job);return i>=0?'เซิร์ฟ '+(i+1):'เซิร์ฟ ?'}
 const AV={};function head(id){return esc(AV[id])||'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E'}
-let HIST=[];async function loadAv(extra){const ids=[...new Set(PLAYERS.map(p=>p.id).concat(extra||[]))].filter(id=>!AV[id]);if(!ids.length)return;try{const r=await fetch('/api/joins/avatars?ids='+ids.slice(0,100).join(','),{headers:{'X-Password':PW}});const d=await r.json();let n=0;for(const k in d){if(d[k]){AV[k]=d[k];n++}}if(n){renderHome();renderPlayers();renderBan();renderHist();if(CSEL)renderForm()}}catch(e){}}
-async function loadServers(manual){try{const d=await api('/api/admin/servers');SERVERS=d.servers||[];PLAYERS=[];SERVERS.forEach(s=>(s.players||[]).forEach(p=>PLAYERS.push(Object.assign({job:s.job},p))));
+let HIST=[];const AVP=new Set();async function loadAv(extra){const ids=[...new Set(PLAYERS.map(p=>p.id).concat(extra||[]))].filter(id=>!AV[id]&&!AVP.has(id));ids.forEach(id=>AVP.add(id));if(!ids.length)return;try{const r=await fetch('/api/joins/avatars?ids='+ids.slice(0,100).join(','),{headers:{'X-Password':PW}});const d=await r.json();let n=0;for(const k in d){if(d[k]){AV[k]=d[k];n++}}if(n){renderHome();renderPlayers();renderBan();renderHist();if(CSEL)renderForm()}}catch(e){}}
+let JD={};let GRP={};
+async function loadServers(manual){try{const [d,jd]=await Promise.all([api('/api/admin/servers'),api('/api/joins?mode=both').catch(()=>({}))]);JD=jd||{};
+ const by={};(d.servers||[]).forEach(s=>{by[s.job]=Object.assign({},s,{old:false})});
+ (JD.servers||[]).forEach(v=>{const ps=(v.p||[]).map(p=>({id:p.u,n:p.n,d:p.d||p.n,t:p.t}));const ex=by[v.j];
+  if(ex){(ex.players||[]).forEach(p=>{const q=ps.find(x=>x.id===p.id);if(q)p.t=q.t});ex.kind=v.k;ex.pn=v.pn}
+  else by[v.j]={job:v.j,count:ps.length,max:null,players:ps,started:v.st,old:true,private:v.k==='private',kind:v.k,pn:v.pn}});
+ SERVERS=Object.values(by).sort((a,b)=>(a.studio===true)-(b.studio===true)||(a.old===true)-(b.old===true)||(b.count||0)-(a.count||0));
+ PLAYERS=[];SERVERS.forEach(s=>(s.players||[]).forEach(p=>PLAYERS.push(Object.assign({job:s.job,old:!!s.old},p))));
  if(SEL&&!PLAYERS.find(p=>p.id===SEL.id))SEL=Object.assign({},SEL,{off:true});else if(SEL)SEL=PLAYERS.find(p=>p.id===SEL.id);
- LAST=Date.now();renderHome();renderPlayers();renderBan();renderFav();if(CSEL)renderForm();loadAv();if(manual)toast('รีเฟรชแล้ว')}catch(e){if(e.message!=='auth')toast('⚠️ '+e.message,true)}}
+ LAST=Date.now();renderHome();renderPlayers();renderBan();renderFav();renderJoinStats();if(CSEL)renderForm();
+ if(document.getElementById('p-joins').classList.contains('on'))renderJoins();if(document.getElementById('p-ac').classList.contains('on'))renderAc();
+ loadAv((JD.ac||[]).slice(0,80).map(e=>e.u));loadGrp(PLAYERS.map(p=>p.id));if(manual)toast('รีเฟรชแล้ว')}catch(e){if(e.message!=='auth')toast('⚠️ '+e.message,true)}}
+async function loadGrp(ids){ids=[...new Set(ids)].filter(id=>GRP[id]===undefined).slice(0,50);if(!ids.length)return;ids.forEach(id=>GRP[id]=null);try{const d=await api('/api/joins/groups?ids='+ids.join(','));Object.assign(GRP,d||{});renderPlayers();if(document.getElementById('p-joins').classList.contains('on'))renderJoins()}catch(e){}}
+function grpTag(id){const g=GRP[id];return g===true?'<span class="tag g">เข้ากลุ่มแล้ว</span>':(g===false?'<span class="tag" style="background:#ffe1e6;color:var(--bad)">ยังไม่เข้ากลุ่ม</span>':'')}
+const DS=off=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-off);return d.getTime()/1000};
+const HM=t=>{const d=new Date(t*1000);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const DAY=t=>new Date(t*1000).toLocaleDateString('th-TH',{weekday:'short',day:'numeric',month:'short'});
+const DUR=s=>{s=Math.max(0,Math.floor(s));if(s<60)return s+' วิ';const m=Math.floor(s/60);if(m<60)return m+' นาที';return Math.floor(m/60)+' ชม. '+(m%60)+' นาที'};
+function renderJoinStats(){const L=JD.list||[];const t0=DS(0);const td=L.filter(e=>e.t>=t0);document.getElementById('sToday').textContent=JD.histError?'-':new Set(td.map(e=>e.u)).size;
+ const nf=new Set(td.filter(e=>e.f).map(e=>e.u)).size;document.getElementById('sNew').textContent=nf?'· ใหม่ '+nf:'';
+ const A=JD.ac||[];const all=new Set(A.map(e=>e.u)).size,red=new Set(A.filter(e=>e.cf==='r').map(e=>e.u)).size;document.getElementById('sAc').textContent=JD.acError?'-':all+(red?' (🔴'+red+')':'');document.getElementById('acN').textContent=red?'🔴'+red:(all||'')}
+function personBtns(id,n){const on=PLAYERS.find(p=>p.id===id);return '<div class="row">'+(on&&!on.old?'<button class="btn sm pri" onclick="pick('+id+')">⚡ สั่งการ</button>':'')+'<a class="btn sm" href="https://www.roblox.com/users/'+id+'/profile" target="_blank" rel="noopener">👤 โปรไฟล์</a><button class="btn sm red" onclick="banPrefill(\''+esc(n)+'\')">🚫 แบน</button></div>'}
+function banPrefill(n){go('ban');document.getElementById('bUser').value=n;renderBan()}
+let JF={r:0,k:''};
+function renderJoins(){const F=document.getElementById('jFil');F.innerHTML=[[0,'ทั้งหมด'],[1,'วันนี้'],[2,'เมื่อวาน']].map(x=>'<span class="chip'+(JF.r===x[0]?' on':'')+'" onclick="JF.r='+x[0]+';renderJoins()">'+x[1]+'</span>').join('')+' · '+[['','ทุกเซิร์ฟ'],['private','เซิร์ฟส่วนตัว'],['first','✨ มาครั้งแรก']].map(x=>'<span class="chip'+(JF.k===x[0]?' on':'')+'" onclick="JF.k=\''+x[0]+'\';renderJoins()">'+x[1]+'</span>').join('');
+ const B=document.getElementById('jBody');if(JD.histError){B.innerHTML='<div class="empty bad">⚠️ '+esc(JD.histError)+'</div>';return}
+ const q=document.getElementById('jq').value.trim().toLowerCase();let L=(JD.list||[]).slice();
+ if(JF.r===1)L=L.filter(e=>e.t>=DS(0));if(JF.r===2)L=L.filter(e=>e.t>=DS(1)&&e.t<DS(0));if(JF.k==='private')L=L.filter(e=>e.k==='private');if(JF.k==='first')L=L.filter(e=>e.f);
+ if(q)L=L.filter(e=>(String(e.n||'')+' '+String(e.d||'')+' '+e.u).toLowerCase().includes(q));
+ if(!L.length){B.innerHTML='<div class="empty">ไม่พบรายการ</div>';return}
+ const sh=L.slice(0,300);let h='',last='';const onl=new Set(PLAYERS.map(p=>p.id));
+ sh.forEach(e=>{const d=DAY(e.t);if(d!==last){h+='<h3>📅 '+d+'</h3>';last=d}
+  const out=e.l?'ออก '+HM(e.l)+' · อยู่ '+DUR(e.l-e.t):(onl.has(e.u)?'<span class="tag g">ยังอยู่ในเซิร์ฟ</span>':'<span class="dim">ไม่ทราบเวลาออก</span>');
+  h+='<div class="cmd" style="cursor:default;flex-wrap:wrap"><img class="av" src="'+head(e.u)+'"><div style="flex:1;min-width:160px"><b>'+esc(e.d||e.n)+'</b> '+grpTag(e.u)+(e.f?' <span class="tag y">✨ ครั้งแรก</span>':'')+(e.k==='private'?' <span class="tag">เซิร์ฟส่วนตัว'+(e.pn?' ของ @'+esc(e.pn):'')+'</span>':'')+'<div class="dim">@'+esc(e.n)+' · ID '+e.u+(e.c?' · มาแล้ว '+e.c+' ครั้ง':'')+'</div></div><div class="dim" style="text-align:right;min-width:120px">เข้า '+HM(e.t)+'<br>'+out+'</div>'+personBtns(e.u,e.n)+'</div>'});
+ if(L.length>sh.length)h+='<p class="dim" style="text-align:center;margin:10px">แสดง '+sh.length+' จาก '+L.length+' รายการ · พิมพ์ค้นหาเพื่อหาคนที่ต้องการ</p>';
+ B.innerHTML=h;loadAv(sh.map(e=>e.u));loadGrp(sh.map(e=>e.u))}
+const ACK={speed:['⚡','วิ่งเร็ว'],teleport:['🌀','วาร์ป'],fly:['🕊️','บิน'],jump:['🦘','กระโดดสูง'],noclip:['🧱','ทะลุกำแพง'],parts:['👻','ตัวละครผิดปกติ'],fling:['🌪️','หมุน/ดีดคน']};let AF='all';
+function acVal(e){const v=Number(e.v)||0,l=e.lim!=null?Number(e.lim):null;switch(e.k){case'speed':return 'เร็วสุด '+Math.floor(v)+(l?' (เกณฑ์ '+Math.floor(l)+')':'');case'teleport':return 'ไกล '+Math.floor(v)+' studs';case'fly':return 'ลอย '+v.toFixed(1)+' วิ';case'jump':return 'สูง '+Math.floor(v)+(l?' (เกณฑ์ '+Math.floor(l)+')':'');case'noclip':return 'ทะลุกำแพงทึบ';case'parts':return 'ชิ้นส่วนตัวหาย';case'fling':return 'หมุน '+Math.floor(v)+' rad/วิ'}return String(v)}
+function renderAc(){const F=document.getElementById('aFil');F.innerHTML=[['all','ทั้งหมด'],['red','🔴 น่าจะโปร'],['today','วันนี้'],['online','ยังอยู่ในเซิร์ฟ']].map(x=>'<span class="chip'+(AF===x[0]?' on':'')+'" onclick="AF=\''+x[0]+'\';renderAc()">'+x[1]+'</span>').join('');
+ const B=document.getElementById('aBody');if(JD.acError){B.innerHTML='<div class="empty bad">⚠️ '+esc(JD.acError)+'</div>';return}
+ const q=document.getElementById('aq').value.trim().toLowerCase();const onl=new Set(PLAYERS.map(p=>p.id));const G=new Map();
+ (JD.ac||[]).forEach(e=>{if(AF==='red'&&e.cf!=='r')return;if(AF==='today'&&e.tl<DS(0))return;if(AF==='online'&&!onl.has(e.u))return;if(q&&!(String(e.n||'')+' '+String(e.d||'')+' '+e.u).toLowerCase().includes(q))return;
+  let g=G.get(e.u);if(!g){g={u:e.u,n:e.n,d:e.d,evs:[],kinds:{},red:false,total:0,tl:0};G.set(e.u,g)}g.evs.push(e);g.kinds[e.k]=(g.kinds[e.k]||0)+(e.c||1);g.total+=(e.c||1);if(e.cf==='r')g.red=true;if(e.tl>g.tl)g.tl=e.tl});
+ const A=[...G.values()].sort((a,b)=>(a.red!==b.red)?(a.red?-1:1):b.tl-a.tl);
+ if(!A.length){B.innerHTML='<div class="empty">'+((JD.ac||[]).length?'ไม่มีคนที่ตรงกับที่ค้น/กรอง':'ยังไม่พบใครใช้โปร 🎉')+'</div>';return}
+ B.innerHTML=A.slice(0,150).map(g=>{const ks=Object.keys(ACK).filter(k=>g.kinds[k]).map(k=>ACK[k][0]+' '+ACK[k][1]+' '+g.kinds[k]).join(' · ');
+  const ev=g.evs.slice(0,30).map(e=>{const k=ACK[e.k]||['❓',e.k];return '<div class="dim" style="padding:3px 0">'+(e.cf==='r'?'🔴':'🟡')+' '+DAY(e.tl)+' '+HM(e.tl)+' · '+k[0]+' '+k[1]+((e.c||1)>1?' ×'+e.c:'')+' · '+esc(acVal(e))+(e.sk==='private'?' · เซิร์ฟส่วนตัว':'')+'</div>'}).join('');
+  return '<div class="card" style="margin-bottom:8px;'+(g.red?'border-color:#f7b4c2':'')+'"><div class="row"><img class="av" src="'+head(g.u)+'"><div style="flex:1;min-width:160px"><b>'+esc(g.d||g.n)+'</b> <span class="tag '+(g.red?'':'y')+'" style="'+(g.red?'background:#ffe1e6;color:var(--bad)':'')+'">'+(g.red?'🔴 น่าจะโปร':'🟡 น่าสงสัย')+'</span>'+(onl.has(g.u)?' <span class="tag g">ยังอยู่ในเซิร์ฟ</span>':'')+'<div class="dim">@'+esc(g.n)+' · '+ks+'</div><div class="dim">ล่าสุด '+DAY(g.tl)+' '+HM(g.tl)+' · รวม '+g.total+' ครั้ง</div></div>'+personBtns(g.u,g.n)+'</div><details style="margin-top:6px"><summary class="dim" style="cursor:pointer">ดูทีละครั้ง ('+g.evs.length+')</summary>'+ev+'</details></div>'}).join('');
+ loadAv(A.slice(0,150).map(g=>g.u))}
 function renderHome(){document.getElementById('sSrv').textContent=SERVERS.length;document.getElementById('sPl').textContent=PLAYERS.length;
  const b=document.getElementById('srvList');if(!SERVERS.length){b.innerHTML='<div class="card empty">ตอนนี้ไม่มีเซิร์ฟที่เปิดอยู่</div>';return}
- b.innerHTML=SERVERS.map((s,i)=>'<div class="card" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><div class="row"><b>เซิร์ฟ '+(i+1)+'</b><span class="tag g">'+(s.count||0)+'/'+(s.max||'?')+' คน</span>'+(s.studio?'<span class="tag y">Studio</span>':'')+(s.private?'<span class="tag">ส่วนตัว</span>':'')+'<span class="dim">v'+esc(s.ver)+' · เปิดมา '+ago(s.started||0)+'</span></div>'+
- '<div class="row"><button class="btn sm" onclick="askSend(\'announce\',\''+s.job+'\')">📢 ประกาศเซิร์ฟนี้</button><button class="btn sm" onclick="send(\'serverlock\',\''+s.job+'\',\'ล็อกเซิร์ฟ\')">🔒</button><button class="btn sm" onclick="send(\'serverunlock\',\''+s.job+'\',\'ปลดล็อก\')">🔓</button><button class="btn sm red" onclick="confirmShut(\''+s.job+'\','+(i+1)+')">⏻</button></div></div>'+
+ b.innerHTML=SERVERS.map((s,i)=>'<div class="card" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><div class="row"><b>เซิร์ฟ '+(i+1)+'</b><span class="tag g">'+(s.count||0)+'/'+(s.max||'?')+' คน</span>'+(s.studio?'<span class="tag y">Studio</span>':'')+(s.private?'<span class="tag">ส่วนตัว'+(s.pn?' ของ @'+esc(s.pn):'')+'</span>':'')+(s.old?'<span class="tag" style="background:#ffe1e6;color:var(--bad)">เวอร์ชันเก่า · สั่งคำสั่งไม่ได้</span>':'')+'<span class="dim">'+(s.ver?'v'+esc(s.ver)+' · ':'')+'เปิดมา '+ago(s.started||0)+'</span></div>'+
+ (s.old?'<span class="dim">รอเซิร์ฟนี้ปิด หรือกด Migrate to Latest Update</span>':'<div class="row"><button class="btn sm" onclick="askSend(\'announce\',\''+s.job+'\')">📢 ประกาศเซิร์ฟนี้</button><button class="btn sm" onclick="send(\'serverlock\',\''+s.job+'\',\'ล็อกเซิร์ฟ\')">🔒</button><button class="btn sm" onclick="send(\'serverunlock\',\''+s.job+'\',\'ปลดล็อก\')">🔓</button><button class="btn sm red" onclick="confirmShut(\''+s.job+'\','+(i+1)+')">⏻</button></div>')+'</div>'+
  '<div class="row" style="margin-top:10px">'+((s.players||[]).map(p=>'<span class="pl" style="padding:4px 10px 4px 4px" onclick="pick('+p.id+')"><img src="'+head(p.id)+'" style="width:26px;height:26px" loading="lazy"><span>'+esc(p.d)+'</span></span>').join('')||'<span class="dim">ไม่มีคน</span>')+'</div></div>').join('')}
 function pick(id){SEL=PLAYERS.find(p=>p.id===id)||null;go('players');renderPlayers()}
 function renderPlayers(){const q=document.getElementById('pSearch').value.toLowerCase();const L=document.getElementById('pList');
  const list=PLAYERS.filter(p=>!q||p.n.toLowerCase().includes(q)||p.d.toLowerCase().includes(q));
- L.innerHTML=list.map(p=>'<div class="pl'+(SEL&&SEL.id===p.id?' on':'')+'" onclick="pick('+p.id+')"><img src="'+head(p.id)+'" loading="lazy"><div style="min-width:0"><div class="n">'+esc(p.d)+' '+badges(p)+'</div><div class="dim">@'+esc(p.n)+' · '+srvName(p.job)+'</div></div></div>').join('')||'<div class="empty">ไม่มีผู้เล่นออนไลน์</div>';
+ L.innerHTML=list.map(p=>'<div class="pl'+(SEL&&SEL.id===p.id?' on':'')+'" onclick="pick('+p.id+')"><img src="'+head(p.id)+'" loading="lazy"><div style="min-width:0"><div class="n">'+esc(p.d)+' '+badges(p)+'</div><div class="dim">@'+esc(p.n)+' · '+srvName(p.job)+(p.t?' · อยู่มา '+DUR(Date.now()/1000-p.t):'')+'</div><div>'+grpTag(p.id)+'</div></div></div>').join('')||'<div class="empty">ไม่มีผู้เล่นออนไลน์</div>';
  const D=document.getElementById('pDetail');if(!SEL){D.innerHTML='<div class="empty">👈 เลือกผู้เล่นจากรายชื่อ<br>เพื่อดูข้อมูลและสั่งการ</div>';return}
  const p=SEL;const isOwner=p.id===8486039661;const st=new Set(p.s||[]);const T=(k,on,off)=>st.has(k)?on:off;
  const G=(t,arr)=>'<h3>'+t+'</h3><div class="acts">'+arr.map(a=>'<div class="act'+(a[3]?' red':'')+(a[4]?' live':'')+'" onclick="pAct(\''+a[2].replace(/'/g,"\\'")+'\','+(a[3]?1:0)+',\''+a[1]+'\')"><span class="e">'+a[0]+'</span>'+a[1]+'</div>').join('')+'</div>';
@@ -361,7 +414,8 @@ function renderPlayers(){const q=document.getElementById('pSearch').value.toLowe
  G('แกล้งเล่น',[['🌀','หมุนติ้ว','spin {n}'],['🚀','จรวด','rocket {n}'],['🌪️','เหวี่ยง','fling {n}'],['💣','ระเบิด','explode {n}'],['🏀','เด้งดึ๋ง','bounce {n}'],['✋','ตบ','slap {n}'],['📳','สั่นจอ','shake {n}'],['🍌','ทำให้ล้ม','trip {n}'],['⬆️','โยนขึ้นฟ้า','launch {n}'],['🪑','นั่งลง','sit {n}']])+
  G('ตัวละคร',[['❤️','เติมเลือด','heal {n}'],['💀','ฆ่า','kill {n}',1],['🔁','เกิดใหม่','respawn {n}'],['🏁','กลับจุดเกิด','spawn {n}'],['🧗','ช่วยตัวติด','unstuck {n}'],['🔄','รีจอย','rejoin {n}'],T('god',['🛡️','ปิดอมตะ','god {n} off',0,1],['🛡️','อมตะ','god {n} on']),T('invisible',['👻','เลิกล่องหน','invisible {n} off',0,1],['👻','ล่องหน','invisible {n} on']),T('fly',['🕊️','เลิกบิน','fly {n} off',0,1],['🕊️','ให้บินได้','fly {n} on']),T('noclip',['🧱','เลิกทะลุกำแพง','noclip {n} off',0,1],['🧱','ทะลุกำแพง','noclip {n} on']),['📏','ย่อ/ขยายตัว','size {n} ?ขนาด (เช่น 0.5 หรือ 2)'],['🏃','ความเร็ว','speed {n} ?ความเร็ว (ปกติ 16)']])+
  G('ดูข้อมูล',[['📊','ข้อมูลตัวละคร','stats {n}'],['📶','ปิง','ping {n}'],['🎂','อายุบัญชี','age {n}'],['⏱️','อยู่มานาน','joined {n}'],['📋','คำเตือน','warnings {n}'],['🗒️','โน้ตลับ','notes {n}']])+
- '<h3>ส่งข้อความส่วนตัว</h3><div class="row"><input id="pmTxt" class="in" style="flex:1" placeholder="ข้อความถึง '+esc(p.d)+'"><button class="btn pri" onclick="const v=document.getElementById(\'pmTxt\').value.trim();if(v){pRun(\'message '+esc(p.n)+' \'+v,\'ส่งข้อความ\');document.getElementById(\'pmTxt\').value=\'\'}">✉️ ส่ง</button></div>'}
+ '<h3>ส่งข้อความส่วนตัว</h3><div class="row"><input id="pmTxt" class="in" style="flex:1" placeholder="ข้อความถึง '+esc(p.d)+'"><button class="btn pri" onclick="const v=document.getElementById(\'pmTxt\').value.trim();if(v){pRun(\'message '+esc(p.n)+' \'+v,\'ส่งข้อความ\');document.getElementById(\'pmTxt\').value=\'\'}">✉️ ส่ง</button></div>';
+ if(p.old){D.querySelectorAll('.acts,h3').forEach(e=>e.remove());const pm=document.getElementById('pmTxt');if(pm)pm.parentNode.remove();D.insertAdjacentHTML('beforeend','<div class="card" style="margin-top:14px;background:#fff6dc;border-color:#f3d48a"><b>⚠️ เซิร์ฟนี้ยังเป็นเวอร์ชันเก่า</b><div class="dim" style="margin:4px 0 10px">สั่งคำสั่งจากเว็บไม่ได้ จนกว่าเซิร์ฟนี้จะปิด หรือกด Migrate to Latest Update ใน Creator Hub</div>'+personBtns(p.id,p.n)+'</div>')}}
 async function pAct(tpl,danger,label){if(!SEL)return;const u=SEL;let line=tpl.replace('{n}',u.n);const m=line.match(/\?(.+)$/);
  if(m||danger){const q=m?m[1]:'';const pre=/เหตุผล|เตือน/.test(q)?REASONS:/ขนาด/.test(q)?['0.5','1','1.5','2','3']:/ความเร็ว/.test(q)?['16','30','50','100']:[];
   const v=await ask({title:label,user:u,text:danger?'⚠️ แน่ใจไหม? ทำแล้วย้อนกลับไม่ได้':'',input:m?q:null,required:!!m&&!danger,presets:pre,danger:!!danger,ok:label});
@@ -406,9 +460,9 @@ async function askSend(cmd,job){const v=await ask({title:'📢 ประกา�
 async function confirmShut(job,n){if(await ask({title:'ปิดเซิร์ฟ '+n+'?',text:'⚠️ ทุกคนในเซิร์ฟนี้จะโดนเตะออก',danger:true,ok:'ปิดเซิร์ฟ'}))send('shutdown',job,'ปิดเซิร์ฟ')}
 function quick(cmd){const i=document.getElementById('qMsg');const v=i.value.trim();if(!v){toast('พิมพ์ข้อความก่อน',true);i.focus();return}send(cmd+' '+v,'',cmd==='alert'?'ประกาศเต็มจอ':'ประกาศ');i.value=''}
 function toast(t,bad){const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="'+(bad?'bad':'')+'">'+esc(t)+'</span>';f.prepend(e);setTimeout(()=>e.remove(),3000)}
-async function send(line,job,label){const jobs=job?[job]:SERVERS.map(s=>s.job);if(!jobs.length){toast('ไม่มีเซิร์ฟที่เปิดอยู่',true);return}
+async function send(line,job,label){if(job&&(SERVERS.find(s=>s.job===job)||{}).old){toast('เซิร์ฟนี้ยังเป็นเวอร์ชันเก่า สั่งจากเว็บไม่ได้',true);return}const jobs=job?[job]:SERVERS.filter(s=>!s.old).map(s=>s.job);if(!jobs.length){toast('ไม่มีเซิร์ฟเวอร์ชันใหม่ที่รับคำสั่งได้',true);return}
  const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="x" onclick="this.parentNode.remove()">✕</span><b>'+esc(label||line)+'</b><div class="dim">'+esc(line)+' → '+(job?srvName(job):'ทุกเซิร์ฟ')+'</div><div class="out dim">⏳ กำลังส่ง...</div>';f.prepend(e);
- try{const d=await api('/api/admin/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line,job})});SENT++;document.getElementById('sCmd').textContent=SENT;poll(d.id,jobs,e,0)}
+ try{const d=await api('/api/admin/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line,job})});SENT++;poll(d.id,jobs,e,0)}
  catch(err){if(err.message!=='auth')e.querySelector('.out').innerHTML='<span class="bad">⚠️ '+esc(err.message)+'</span>'}}
 async function poll(id,jobs,e,n){try{const d=await api('/api/admin/result?id='+encodeURIComponent(id)+'&jobs='+encodeURIComponent(jobs.join(',')));const R=d.results||{};const got=Object.keys(R).length;
  e.querySelector('.out').innerHTML=jobs.map(j=>{const r=R[j];return r?'<div class="'+(r.ok?'ok':'bad')+'">'+(r.ok?'✅ ':'⚠️ ')+srvName(j)+': '+esc(thMsg(r.msg))+'</div>':'<div>⏳ '+srvName(j)+': รอผล...</div>'}).join('');

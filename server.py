@@ -1546,7 +1546,7 @@ td{padding:11px 14px;border-top:1px solid #f0f2f7;border-bottom:1px solid #f0f2f
 td:first-child{border-left:1px solid #f0f2f7;border-radius:10px 0 0 10px}
 td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 #listTbl td:last-child{position:sticky;right:0;background:#fff;box-shadow:-6px 0 8px -6px rgba(0,0,0,.12)}
-#listTbl thead th:last-child{position:sticky;right:0;background:#f0f2f7}
+#listTbl thead th:last-child{position:sticky;right:0;background:#f0f2f7}#listTbl thead{display:none}#listTbl tr.colHead{background:transparent;box-shadow:none}#listTbl tr.colHead th{padding:4px 14px 2px;color:#aaa;font-size:11px;letter-spacing:.3px;text-align:left;font-weight:700;background:transparent;border:none}#listTbl tr.colHead th:last-child{position:sticky;right:0;background:#f0f2f7}
 .rank{color:#bbb;font-weight:700;font-size:13px}
 .name-cell{color:#1a1a2e;font-weight:700}
 .uid-cell{color:#aaa;font-size:11px;margin-top:2px}
@@ -1562,7 +1562,7 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .money{color:#2f6fd6;font-weight:700}
 .comm{color:#1e9e5a;font-weight:700}
 .base{color:#64748b;font-weight:700}
-.buyerpay{color:#e0457b;font-weight:700}.pendSum{font-weight:600;color:#555;margin-left:6px}.ownerpay{color:#d97706;font-weight:700}th.h-owner{color:#d97706!important}
+.buyerpay{color:#e0457b;font-weight:700}.pendSum{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0 6px}.psCard{flex:1;min-width:150px;background:#fff;border-radius:12px;padding:10px 14px;border:2px solid #eee;box-shadow:0 2px 8px rgba(0,0,0,.04);text-align:center}.psCard .psVal{font-size:20px;font-weight:800}.psCard .psLbl{font-size:11px;font-weight:700;color:#999;margin-top:2px}.psCard.b{border-color:#f7b6cc}.psCard.b .psVal{color:#e0457b}.psCard.o{border-color:#f6d2a2}.psCard.o .psVal{color:#d97706}.psCard.c{border-color:#b5e6c8}.psCard.c .psVal{color:#1e9e5a}.psNote{font-size:11px;color:#c0392b;font-weight:600}.ownerpay{color:#d97706;font-weight:700}th.h-owner{color:#d97706!important}
 .ownerpay{color:#d97a00;font-weight:700}
 /* (2026-11-25) สีการ์ดสรุปตรงกับป้ายในเกม: ม่วง=คน · ชมพู=คนซื้อ 25% · ส้ม=เจ้าของแมพ 15% · เขียว=รวม 40% · ฟ้า=ยอดซื้อ */
 #sPeople{color:#6b4fa3}
@@ -1756,9 +1756,12 @@ function renderList(rows){
   // (2026-12-15) หัวข้อ "ยังไม่ได้ตัดยอด" รวมยอดค้าง: คนซื้อ 25% / เจ้าของแมพ 15% / รวม 40% (นับเฉพาะที่ซื้อหลังตัดยอด)
   const sumOf=(list,f)=>list.reduce((t,b)=>t+(Number(b[f])||0),0)
   const pendSum=list=>{const by=sumOf(list,'outstandingPay'),ow=sumOf(list,'outstandingOwner');const miss=list.some(b=>b.outstandingPay==null)
-    return ` <span class="pendSum">· ค้างจ่ายคนซื้อ 25% <b class="buyerpay">${fmtR(by)}</b> · เจ้าของแมพ 15% <b class="ownerpay">${fmtR(ow)}</b> · รวม 40% <b class="comm">${fmtR(Math.round((by+ow)*100)/100)}</b>${miss?' (บางคนดึงข้อมูลไม่สำเร็จ)':''}</span>`}
+    const card=(cls,lbl,v)=>`<div class="psCard ${cls}"><div class="psVal">${fmtR(v)}</div><div class="psLbl">${lbl}</div></div>`
+    return `<div class="pendSum">`+card('b','ค้างจ่ายคนซื้อ 25%',by)+card('o','เจ้าของแมพได้ 15%',ow)+card('c','รวม 40%',Math.round((by+ow)*100)/100)+`</div>`+(miss?'<div class="psNote">⚠️ บางคนดึงข้อมูลไม่สำเร็จ ยอดอาจขาด</div>':'')}
+  // (2026-12-15) หัวตาราง (ชื่อคอลัมน์) ย้ายมาอยู่ใต้หัวข้อกลุ่ม ติดกับแถวข้อมูล
+  const th=document.querySelector('#listTbl thead tr'),colHead=th?`<tr class="colHead">${th.innerHTML}</tr>`:''
   const group=(cls,label,list,start)=>list.length
-    ?`<tr class="groupRow ${cls}"><td colspan="12">${label} (${list.length} คน)${cls==='pending'?pendSum(list):''}</td></tr>`+list.map((b,i)=>rowHtml(b,start+i)).join('')
+    ?`<tr class="groupRow ${cls}"><td colspan="12">${label} (${list.length} คน)${cls==='pending'?pendSum(list):''}</td></tr>`+colHead+list.map((b,i)=>rowHtml(b,start+i)).join('')
     :''
   document.getElementById('listBody').innerHTML=
     group('pending','⏳ ยังไม่ได้ตัดยอดถึงวันที่ซื้อล่าสุด',pending,0)+

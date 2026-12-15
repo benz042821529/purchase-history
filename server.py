@@ -894,6 +894,7 @@ def add_outstanding_commission(buyers, cutoffs):
     for b in buyers:
         uid = b.get("userId")
         b["outstandingPay"] = 0
+        b["outstandingOwner"] = 0
         if uid == OWNER_ID:
             continue
         cut = cutoffs.get(str(uid))
@@ -913,10 +914,13 @@ def add_outstanding_commission(buyers, cutoffs):
         entries = results[uid]
         if entries is None:
             b["outstandingPay"] = None  # ดึง log ไม่สำเร็จ
+            b["outstandingOwner"] = None
             continue
         base = sum((e.get("p") or 0) for e in entries if entry_earns_commission(e))
         # คิดจาก 40% ที่ปัดแล้ว แบบเดียวกับ buyerPay กันผลรวมคลาดจากการปัดเศษซ้ำ
-        b["outstandingPay"] = buyer_share(round(base * COMMISSION_RATE, 2))
+        _comm = round(base * COMMISSION_RATE, 2)
+        b["outstandingPay"] = buyer_share(_comm)
+        b["outstandingOwner"] = round(_comm - b["outstandingPay"], 2)  # (2026-12-15) ส่วนเจ้าของแมพ 15% ที่ยังไม่ตัดยอด
 
 
 # ชื่อที่ index ในเกมไม่มี displayName (คนซื้อก่อน 17 ส.ค.) / เปลี่ยนชื่อไปแล้ว -- ใช้ค่าเดียวกับในไฟล์ ตัดยอดค่าคอม.numbers เดิม
@@ -1558,7 +1562,7 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .money{color:#2f6fd6;font-weight:700}
 .comm{color:#1e9e5a;font-weight:700}
 .base{color:#64748b;font-weight:700}
-.buyerpay{color:#e0457b;font-weight:700}.ownerpay{color:#d97706;font-weight:700}th.h-owner{color:#d97706!important}
+.buyerpay{color:#e0457b;font-weight:700}.pendSum{font-weight:600;color:#555;margin-left:6px}.ownerpay{color:#d97706;font-weight:700}th.h-owner{color:#d97706!important}
 .ownerpay{color:#d97a00;font-weight:700}
 /* (2026-11-25) สีการ์ดสรุปตรงกับป้ายในเกม: ม่วง=คน · ชมพู=คนซื้อ 25% · ส้ม=เจ้าของแมพ 15% · เขียว=รวม 40% · ฟ้า=ยอดซื้อ */
 #sPeople{color:#6b4fa3}
@@ -1749,8 +1753,12 @@ function renderList(rows){
   if(cD)cD.textContent='('+done.length+')'
   if(_stFilter==='pending')done=[]
   else if(_stFilter==='done')pending=[]
+  // (2026-12-15) หัวข้อ "ยังไม่ได้ตัดยอด" รวมยอดค้าง: คนซื้อ 25% / เจ้าของแมพ 15% / รวม 40% (นับเฉพาะที่ซื้อหลังตัดยอด)
+  const sumOf=(list,f)=>list.reduce((t,b)=>t+(Number(b[f])||0),0)
+  const pendSum=list=>{const by=sumOf(list,'outstandingPay'),ow=sumOf(list,'outstandingOwner');const miss=list.some(b=>b.outstandingPay==null)
+    return ` <span class="pendSum">· ค้างจ่ายคนซื้อ 25% <b class="buyerpay">${fmtR(by)}</b> · เจ้าของแมพ 15% <b class="ownerpay">${fmtR(ow)}</b> · รวม 40% <b class="comm">${fmtR(Math.round((by+ow)*100)/100)}</b>${miss?' (บางคนดึงข้อมูลไม่สำเร็จ)':''}</span>`}
   const group=(cls,label,list,start)=>list.length
-    ?`<tr class="groupRow ${cls}"><td colspan="12">${label} (${list.length} คน)</td></tr>`+list.map((b,i)=>rowHtml(b,start+i)).join('')
+    ?`<tr class="groupRow ${cls}"><td colspan="12">${label} (${list.length} คน)${cls==='pending'?pendSum(list):''}</td></tr>`+list.map((b,i)=>rowHtml(b,start+i)).join('')
     :''
   document.getElementById('listBody').innerHTML=
     group('pending','⏳ ยังไม่ได้ตัดยอดถึงวันที่ซื้อล่าสุด',pending,0)+

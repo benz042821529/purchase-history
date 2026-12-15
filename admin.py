@@ -156,10 +156,10 @@ def img_put(w, h, b64):
     if len(raw) != w * h * 3:
         raise ValueError("ข้อมูลรูปไม่ครบ")
     now = time.time()
-    iid, key = _secrets.token_urlsafe(9), _secrets.token_urlsafe(24)
+    iid, key = _secrets.token_urlsafe(9), _secrets.token_urlsafe(16)
     with _ilock:
         _img_purge(now)
-        if len(_imgs) >= 10:
+        if len(_imgs) >= 40:
             raise ValueError("ส่งรูปถี่เกินไป รอสักครู่")
         _imgs[iid] = {"k": key, "w": w, "h": h, "b64": b64, "exp": now + IMG_TTL}
     return {"i": iid, "k": key}
@@ -182,17 +182,19 @@ def publish(line, job="", img=None, dur=None):
         raise ValueError("พิมพ์คำสั่งก่อน")
     mid = uuid.uuid4().hex[:16]
     body = {"v": 1, "id": mid, "t": int(time.time()), "kind": "cmd", "line": line, "job": job or ""}
-    if isinstance(img, dict) and line.split(" ")[0] == "alert" and img_get(img.get("i"), img.get("k")):
-        body["img"] = {"i": str(img["i"]), "k": str(img["k"])}
+    imgs = img if isinstance(img, list) else ([img] if isinstance(img, dict) else [])
+    ok_imgs = [{"i": str(x["i"]), "k": str(x["k"])} for x in imgs[:5] if isinstance(x, dict) and img_get(x.get("i"), x.get("k"))]
+    if ok_imgs and line.split(" ")[0] == "alert":
+        body["imgs"] = ok_imgs  # (2026-12-15) หลายรูป → ในเกมกด ◀ ▶
     try:
         dur = int(dur) if dur not in (None, "") else None
     except Exception:
         dur = None
     if dur and line.split(" ")[0] == "alert" and 3 <= dur <= 120:
         body["dur"] = dur  # (2026-12-15) เวลาแสดงประกาศเต็มจอ (วินาที)
-    msg = json.dumps(body, ensure_ascii=False)
+    msg = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     if len(msg.encode()) > 1000:
-        raise ValueError("คำสั่งยาวเกินไป")
+        raise ValueError("ข้อความยาวเกินไป" + (" (มีรูปหลายรูป ลองย่อข้อความหรือลดจำนวนรูป)" if body.get("imgs") else ""))
     url = f"https://apis.roblox.com/messaging-service/v1/universes/{_cfg['universe']}/topics/{TOPIC}"
     _req("POST", url, {"message": msg}, what="ส่งคำสั่งเข้าเกม")
     with _hlock:
@@ -313,6 +315,7 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 .res .x{float:right;cursor:pointer;color:var(--dim)}
 .modal{position:fixed;inset:0;background:rgba(74,58,99,.35);display:none;align-items:center;justify-content:center;z-index:8;padding:16px}
 .modal .box{background:var(--bg1);border:1.5px solid var(--line);border-radius:18px;padding:18px;width:100%;max-width:400px}
+.imList{display:flex;gap:8px;overflow-x:auto;margin-top:10px}.imItem{position:relative;flex:0 0 auto}.imItem canvas{height:84px;width:auto;border-radius:10px;border:1.5px solid var(--line);display:block;background:#000}.imX{position:absolute;top:3px;right:3px;background:rgba(0,0,0,.6);color:#fff;border-radius:50%;width:20px;height:20px;font-size:11px;display:grid;place-items:center;cursor:pointer}.imN{position:absolute;left:4px;bottom:3px;background:rgba(155,93,229,.9);color:#fff;border-radius:8px;padding:0 6px;font-size:11px;font-weight:700}
 .modal h2{font-size:17px;font-weight:800;margin-bottom:6px}.modal .row{justify-content:flex-end;margin-top:14px}
 .star{border:none;background:none;cursor:pointer;font-size:16px;opacity:.35;padding:2px}.star.on{opacity:1}
 #upd{font-size:12px;color:var(--dim);margin-right:8px}
@@ -382,8 +385,8 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <div class="feed" id="feed"></div>
 <div class="modal" id="imgModal"><div class="box" style="max-width:460px"><h2>🖼️ ประกาศเต็มจอ + รูป</h2><div class="dim">รูปแสดงครั้งเดียว ไม่อัปขึ้น Roblox · เว็บลบรูปเองใน 3 นาที</div>
 <input id="imMsg" class="in" style="width:100%;margin-top:10px" placeholder="ข้อความประกาศ (ต้องใส่)" maxlength="200">
-<label class="btn" style="display:block;text-align:center;margin-top:10px;cursor:pointer">📁 เลือกรูปจากเครื่อง<input id="imFile" type="file" accept="image/*" style="display:none" onchange="imgPick(this)"></label>
-<canvas id="imCv" style="display:none;width:100%;margin-top:10px;border-radius:12px;border:1.5px solid var(--line);background:#000"></canvas><div class="dim" id="imInfo" style="margin-top:4px"></div>
+<label class="btn" style="display:block;text-align:center;margin-top:10px;cursor:pointer">📁 เลือกรูปจากเครื่อง (ได้หลายรูป สูงสุด 5)<input id="imFile" type="file" accept="image/*" multiple style="display:none" onchange="imgPick(this)"></label>
+<div id="imList" class="imList"></div><div class="dim" id="imInfo" style="margin-top:4px"></div>
 <div class="row" style="justify-content:flex-start;margin-top:10px;gap:6px"><span class="dim">ความคมชัด:</span><select id="imQ" class="in" onchange="imgDraw()"><option value="320">ปกติ 320×180 (ไวสุด ~1-2 วิ)</option><option value="480">คมขึ้น 480×270 (~2-4 วิ)</option><option value="640">คมมาก 640×360 (~3-6 วิ)</option><option value="800" selected>HD 800×450 (~5-10 วิ)</option><option value="1024">สูงสุด 1024×576 (~8-15 วิ · มือถือเก่าอาจไม่ขึ้น)</option></select><select id="imSrv" class="in"></select></div>
 <div class="row" style="justify-content:flex-start;margin-top:8px;gap:6px"><span class="dim">แสดงนาน:</span><select id="imDur" class="in"><option value="">อัตโนมัติ (ตามความยาวข้อความ)</option><option value="5">5 วินาที</option><option value="10">10 วินาที</option><option value="15">15 วินาที</option><option value="20">20 วินาที</option><option value="30">30 วินาที</option><option value="45">45 วินาที</option><option value="60">1 นาที</option><option value="90">1 นาทีครึ่ง</option><option value="120">2 นาที</option></select></div>
 <div class="row"><button class="btn" onclick="closeImg()">ยกเลิก</button><button class="btn pri" id="imGo" onclick="sendImg()">ประกาศ 🖥️</button></div></div></div>
@@ -531,22 +534,27 @@ async function askCountdown(job){const v=await ask({title:'⏱️ นับถ�
 async function confirmShut(job,n){if(await ask({title:'ปิดเซิร์ฟ '+n+'?',text:'⚠️ ทุกคนในเซิร์ฟนี้จะโดนเตะออก',danger:true,ok:'ปิดเซิร์ฟ'}))send('shutdown',job,'ปิดเซิร์ฟ')}
 function quick(cmd){const i=document.getElementById('qMsg');const v=i.value.trim();if(!v){toast('พิมพ์ข้อความก่อน',true);i.focus();return}send(cmd+' '+v,'',cmd==='alert'?'ประกาศเต็มจอ':'ประกาศ');i.value=''}
 // (2026-12-15) ประกาศเต็มจอ + รูป: ย่อรูปในเบราว์เซอร์ → RGB ดิบ → ฝากเว็บชั่วคราว → แนบรหัสไปกับคำสั่ง alert
-let IMBMP=null;
+let IMBMPS=[];const IMG_MAX_N=5;
 function openImg(){const q=document.getElementById('qMsg');document.getElementById('imMsg').value=(q&&q.value.trim())||'';
  document.getElementById('imSrv').innerHTML='<option value="">ทุกเซิร์ฟ ('+SERVERS.filter(s=>!s.old).length+')</option>'+SERVERS.filter(s=>!s.old).map(s=>'<option value="'+s.job+'">'+esc(srvName(s.job))+' · '+(s.count||0)+' คน</option>').join('');
  document.getElementById('imgModal').style.display='flex'}
 function closeImg(){document.getElementById('imgModal').style.display='none'}
-async function imgPick(inp){const f=inp.files&&inp.files[0];if(!f)return;try{IMBMP=await createImageBitmap(f);imgDraw()}catch(e){IMBMP=null;toast('เปิดรูปนี้ไม่ได้',true)}}
-function imgDraw(){const cv=document.getElementById('imCv');if(!IMBMP){cv.style.display='none';return}const W=+document.getElementById('imQ').value,H=Math.round(W*9/16);
- const sc=Math.min(W/IMBMP.width,H/IMBMP.height,1)||1;const w=Math.max(8,Math.round(IMBMP.width*sc)),h=Math.max(8,Math.round(IMBMP.height*sc));cv.width=w;cv.height=h;
- const g=cv.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,w,h);g.drawImage(IMBMP,0,0,w,h);cv.style.display='block';document.getElementById('imInfo').textContent='จะส่งขนาด '+w+'×'+h+' พิกเซล'}
-function imgRGB(){const cv=document.getElementById('imCv');const d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data;const n=cv.width*cv.height;const o=new Uint8Array(n*3);
- for(let i=0,j=0;i<n;i++,j+=4){o[i*3]=d[j];o[i*3+1]=d[j+1];o[i*3+2]=d[j+2]}let bin='';for(let i=0;i<o.length;i+=8192)bin+=String.fromCharCode.apply(null,o.subarray(i,i+8192));return btoa(bin)}
+// (2026-12-15) เลือกได้หลายรูป (สูงสุด 5) → ในเกมกด ◀ ▶ เลื่อนดู
+async function imgPick(inp){const fs=Array.from(inp.files||[]);if(!fs.length)return;if(IMBMPS.length+fs.length>IMG_MAX_N)toast('ใส่ได้สูงสุด '+IMG_MAX_N+' รูป',true);
+ for(const f of fs.slice(0,IMG_MAX_N-IMBMPS.length)){try{IMBMPS.push(await createImageBitmap(f))}catch(e){toast('เปิดรูป '+f.name+' ไม่ได้',true)}}inp.value='';imgDraw()}
+function imgSize(b){const W=+document.getElementById('imQ').value,H=Math.round(W*9/16);const sc=Math.min(W/b.width,H/b.height,1)||1;return [Math.max(8,Math.round(b.width*sc)),Math.max(8,Math.round(b.height*sc))]}
+function imgDraw(){const box=document.getElementById('imList');box.innerHTML='';
+ IMBMPS.forEach((b,i)=>{const [w,h]=imgSize(b);const wrap=document.createElement('div');wrap.className='imItem';const cv=document.createElement('canvas');cv.width=w;cv.height=h;const g=cv.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,w,h);g.drawImage(b,0,0,w,h);
+  wrap.appendChild(cv);const x=document.createElement('span');x.className='imX';x.textContent='✕';x.onclick=()=>{IMBMPS.splice(i,1);imgDraw()};wrap.appendChild(x);const n=document.createElement('span');n.className='imN';n.textContent=(i+1)+'';wrap.appendChild(n);box.appendChild(wrap)});
+ document.getElementById('imInfo').textContent=IMBMPS.length?('รูป '+IMBMPS.length+'/'+IMG_MAX_N+' · ขนาดสูงสุด '+imgSize(IMBMPS[0]).join('×')+' พิกเซล'+(IMBMPS.length>1?' · ในเกมกด ◀ ▶ เลื่อนดูได้':'')):'ยังไม่ได้เลือกรูป (ไม่ใส่ก็ได้)'}
+function imgRGB(b){const [w,h]=imgSize(b);const cv=document.createElement('canvas');cv.width=w;cv.height=h;const g=cv.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,w,h);g.drawImage(b,0,0,w,h);const d=g.getImageData(0,0,w,h).data;const n=w*h;const o=new Uint8Array(n*3);
+ for(let i=0,j=0;i<n;i++,j+=4){o[i*3]=d[j];o[i*3+1]=d[j+1];o[i*3+2]=d[j+2]}let bin='';for(let i=0;i<o.length;i+=8192)bin+=String.fromCharCode.apply(null,o.subarray(i,i+8192));return {w,h,b64:btoa(bin)}}
 async function sendImg(){const msg=document.getElementById('imMsg').value.trim();if(!msg){toast('พิมพ์ข้อความประกาศก่อน',true);return}const job=document.getElementById('imSrv').value;const B=document.getElementById('imGo');
- let img=null;if(IMBMP){B.disabled=true;B.textContent='กำลังส่งรูป...';try{const cv=document.getElementById('imCv');img=await api('/api/admin/img',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({w:cv.width,h:cv.height,b64:imgRGB()})})}
+ const imgs=[];if(IMBMPS.length){B.disabled=true;try{for(let i=0;i<IMBMPS.length;i++){B.textContent='กำลังส่งรูป '+(i+1)+'/'+IMBMPS.length+'...';imgs.push(await api('/api/admin/img',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(imgRGB(IMBMPS[i]))}))}}
   catch(e){B.disabled=false;B.textContent='ประกาศ 🖥️';if(e.message!=='auth')toast('ส่งรูปไม่สำเร็จ: '+e.message,true);return}}
- B.disabled=false;B.textContent='ประกาศ 🖥️';closeImg();const dur=+document.getElementById('imDur').value||null;send('alert '+msg,job,(img?'ประกาศเต็มจอ + รูป':'ประกาศเต็มจอ')+(dur?' · '+dur+' วิ':''),img,dur);
- IMBMP=null;document.getElementById('imFile').value='';document.getElementById('imCv').style.display='none';document.getElementById('imInfo').textContent='';const q=document.getElementById('qMsg');if(q)q.value=''}
+ B.disabled=false;B.textContent='ประกาศ 🖥️';closeImg();const dur=+document.getElementById('imDur').value||null;
+ send('alert '+msg,job,(imgs.length?'ประกาศเต็มจอ + รูป'+(imgs.length>1?' '+imgs.length+' รูป':''):'ประกาศเต็มจอ')+(dur?' · '+dur+' วิ':''),imgs.length?imgs:null,dur);
+ IMBMPS=[];imgDraw();const q=document.getElementById('qMsg');if(q)q.value=''}
 function toast(t,bad){const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="'+(bad?'bad':'')+'">'+esc(t)+'</span>';f.prepend(e);setTimeout(()=>e.remove(),3000)}
 async function send(line,job,label,img,dur){if(job&&(SERVERS.find(s=>s.job===job)||{}).old){toast('เซิร์ฟนี้ยังเป็นเวอร์ชันเก่า สั่งจากเว็บไม่ได้',true);return}const jobs=job?[job]:SERVERS.filter(s=>!s.old).map(s=>s.job);if(!jobs.length){toast('ไม่มีเซิร์ฟเวอร์ชันใหม่ที่รับคำสั่งได้',true);return}
  const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="x" onclick="this.parentNode.remove()">✕</span><b>'+esc(label||line)+'</b><div class="dim">'+esc(line)+' → '+(job?srvName(job):'ทุกเซิร์ฟ')+'</div><div class="out dim">⏳ กำลังส่ง...</div>';f.prepend(e);

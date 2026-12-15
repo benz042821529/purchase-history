@@ -2300,7 +2300,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/admin/img":  # (2026-12-15) ฝากรูปประกาศเต็มจอชั่วคราว (รหัสเว็บเท่านั้น)
             if not self._admin_ok():
                 return
-            body = self._body(limit=1_000_000)
+            body = self._body(limit=2_500_000)
             try:
                 self._json(200, ADM.img_put(body.get("w"), body.get("h"), body.get("b64")))
             except ValueError as e:

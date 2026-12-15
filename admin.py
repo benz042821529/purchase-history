@@ -131,7 +131,7 @@ import base64 as _b64, secrets as _secrets, hmac as _hmac
 _imgs = {}
 _ilock = threading.Lock()
 IMG_TTL = 180
-IMG_MAX_W, IMG_MAX_H = 480, 270
+IMG_MAX_W, IMG_MAX_H = 1024, 576
 
 
 def _img_purge(now):
@@ -378,7 +378,7 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <input id="imMsg" class="in" style="width:100%;margin-top:10px" placeholder="ข้อความประกาศ (ต้องใส่)" maxlength="200">
 <label class="btn" style="display:block;text-align:center;margin-top:10px;cursor:pointer">📁 เลือกรูปจากเครื่อง<input id="imFile" type="file" accept="image/*" style="display:none" onchange="imgPick(this)"></label>
 <canvas id="imCv" style="display:none;width:100%;margin-top:10px;border-radius:12px;border:1.5px solid var(--line);background:#000"></canvas><div class="dim" id="imInfo" style="margin-top:4px"></div>
-<div class="row" style="justify-content:flex-start;margin-top:10px;gap:6px"><span class="dim">ความคมชัด:</span><select id="imQ" class="in" onchange="imgDraw()"><option value="320">ปกติ 320×180 (ไว)</option><option value="480">คมขึ้น 480×270 (ช้ากว่า)</option></select><select id="imSrv" class="in"></select></div>
+<div class="row" style="justify-content:flex-start;margin-top:10px;gap:6px"><span class="dim">ความคมชัด:</span><select id="imQ" class="in" onchange="imgDraw()"><option value="320">ปกติ 320×180 (ไวสุด ~1-2 วิ)</option><option value="480">คมขึ้น 480×270 (~2-4 วิ)</option><option value="640">คมมาก 640×360 (~3-6 วิ)</option><option value="800" selected>HD 800×450 (~5-10 วิ)</option><option value="1024">สูงสุด 1024×576 (~8-15 วิ · มือถือเก่าอาจไม่ขึ้น)</option></select><select id="imSrv" class="in"></select></div>
 <div class="row"><button class="btn" onclick="closeImg()">ยกเลิก</button><button class="btn pri" id="imGo" onclick="sendImg()">ประกาศ 🖥️</button></div></div></div>
 <div class="modal" id="modal"><div class="box"><div class="row" style="justify-content:flex-start;margin:0 0 8px" id="mHead"></div><h2 id="mTitle"></h2><div class="dim" id="mText"></div><div id="mPresets" class="chips"></div><input id="mIn" class="in" style="width:100%;display:none"><div class="row"><button class="btn" id="mNo">ยกเลิก</button><button class="btn pri" id="mYes">ตกลง</button></div></div></div>
 <script>

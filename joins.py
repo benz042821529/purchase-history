@@ -235,7 +235,7 @@ def anticheat():
                 continue
             out.append({"id": eid, "u": e.get("u"), "n": e.get("n"), "d": e.get("d"), "t": t, "tl": tl, "k": e.get("k"),
                         "c": e.get("c") or 1, "v": e.get("v"), "lim": e.get("lim"), "cf": e.get("cf"),
-                        "x": e.get("x"), "y": e.get("y"), "z": e.get("z"), "j": e.get("j"), "sk": e.get("sk"), "pn": e.get("pn")})
+                        "x": e.get("x"), "y": e.get("y"), "z": e.get("z"), "j": e.get("j"), "sk": e.get("sk"), "pn": e.get("pn"), "info": (str(e.get("info"))[:200] if e.get("info") else None)})
     out.sort(key=lambda x: x["tl"], reverse=True)
     out = out[:3000]
     _cset("ac", out)

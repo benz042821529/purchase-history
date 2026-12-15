@@ -1641,6 +1641,11 @@ input[type=text]::placeholder{color:#bbb}
       <div class="fg" style="flex:1;min-width:200px"><label>ค้นหาชื่อ / User ID</label><input type="text" id="nameSearch" placeholder="พิมพ์ชื่อหรือ User ID..." oninput="filterListByName()"></div>
       <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button></div>
     </div>
+    <div class="qrow" id="stFilterRow" style="margin-top:10px">
+      <button class="qbtn active" data-st="all" onclick="setStFilter('all')">ทั้งหมด</button>
+      <button class="qbtn" data-st="pending" onclick="setStFilter('pending')">⏳ ยังไม่ได้ตัดยอด <span id="stCntP"></span></button>
+      <button class="qbtn" data-st="done" onclick="setStFilter('done')">✓ ตัดยอดแล้ว <span id="stCntD"></span></button>
+    </div>
   </div>
   <div class="stats" id="listStats" style="display:none">
     <div class="stat"><div class="val" id="sPeople">0</div><div class="lbl" id="lPeople">คนที่ซื้อ</div></div>
@@ -1729,9 +1734,21 @@ function filterListByName(){
   renderList(filtered)
 }
 
+// (2026-12-15) ปุ่มกรอง: ทั้งหมด / ยังไม่ได้ตัดยอด / ตัดยอดแล้ว (ใช้ร่วมกับช่องค้นหาได้)
+let _stFilter='all'
+function setStFilter(v){
+  _stFilter=v
+  document.querySelectorAll('#stFilterRow .qbtn').forEach(b=>b.classList.toggle('active',b.dataset.st===v))
+  filterListByName()
+}
 function renderList(rows){
   // แยก 2 กลุ่ม: ยังไม่ได้ตัดยอดถึงปัจจุบัน (บน) / ตัดยอดแล้ว ✓ (ล่าง) -- ลำดับในกลุ่มคงเดิม
-  const pending=rows.filter(b=>!isSettled(b)), done=rows.filter(isSettled)
+  let pending=rows.filter(b=>!isSettled(b)), done=rows.filter(isSettled)
+  const cP=document.getElementById('stCntP'),cD=document.getElementById('stCntD')
+  if(cP)cP.textContent='('+pending.length+')'
+  if(cD)cD.textContent='('+done.length+')'
+  if(_stFilter==='pending')done=[]
+  else if(_stFilter==='done')pending=[]
   const group=(cls,label,list,start)=>list.length
     ?`<tr class="groupRow ${cls}"><td colspan="12">${label} (${list.length} คน)</td></tr>`+list.map((b,i)=>rowHtml(b,start+i)).join('')
     :''

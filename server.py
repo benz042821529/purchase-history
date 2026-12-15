@@ -1546,7 +1546,7 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .rank{color:#bbb;font-weight:700;font-size:13px}
 .name-cell{color:#1a1a2e;font-weight:700}
 .uid-cell{color:#aaa;font-size:11px;margin-top:2px}
-.rowActs{display:flex;gap:6px;margin-top:6px}
+.rowActs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .rbtn2{padding:3px 10px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;border:1.5px solid #e4e6ef;background:#f7f8fc;color:#555;white-space:nowrap}
 .rbtn2:hover{border-color:#4f8ef7;color:#4f8ef7}
 .rbtn2.view{background:#4f8ef7;border-color:#4f8ef7;color:#fff}
@@ -1558,7 +1558,7 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .money{color:#2f6fd6;font-weight:700}
 .comm{color:#1e9e5a;font-weight:700}
 .base{color:#64748b;font-weight:700}
-.buyerpay{color:#e0457b;font-weight:700}
+.buyerpay{color:#e0457b;font-weight:700}.ownerpay{color:#d97706;font-weight:700}th.h-owner{color:#d97706!important}
 .ownerpay{color:#d97a00;font-weight:700}
 /* (2026-11-25) สีการ์ดสรุปตรงกับป้ายในเกม: ม่วง=คน · ชมพู=คนซื้อ 25% · ส้ม=เจ้าของแมพ 15% · เขียว=รวม 40% · ฟ้า=ยอดซื้อ */
 #sPeople{color:#6b4fa3}
@@ -1651,7 +1651,7 @@ input[type=text]::placeholder{color:#bbb}
   </div>
   <div class="tbl-wrap">
     <table id="listTbl" style="display:none">
-      <thead><tr><th>#</th><th style="width:52px"></th><th>ผู้เล่น</th><th class="h-spent">ยอดซื้อรวม</th><th class="h-base">ฐานค่าคอม</th><th class="h-buyer">คนซื้อได้ 25%</th><th class="h-owed">ค้างจ่ายลูกค้า 25%<br><span style="text-transform:none">(หลังวันตัดยอด → วันนี้)</span></th><th class="h-comm">รวม 40%</th><th class="h-count">จำนวนครั้ง</th><th>ซื้อล่าสุด</th><th>ตัดยอดล่าสุด</th></tr></thead>
+      <thead><tr><th>#</th><th style="width:52px"></th><th>ผู้เล่น</th><th class="h-spent">ยอดซื้อรวม</th><th class="h-base">ฐานค่าคอม</th><th class="h-buyer">คนซื้อได้ 25%</th><th class="h-owner">เจ้าของแมพได้ 15%</th><th class="h-owed">ค้างจ่ายลูกค้า 25%<br><span style="text-transform:none">(หลังวันตัดยอด → วันนี้)</span></th><th class="h-comm">รวม 40%</th><th class="h-count">จำนวนครั้ง</th><th>ซื้อล่าสุด</th><th>ตัดยอดล่าสุด</th></tr></thead>
       <tbody id="listBody"></tbody>
     </table>
   </div>
@@ -1733,7 +1733,7 @@ function renderList(rows){
   // แยก 2 กลุ่ม: ยังไม่ได้ตัดยอดถึงปัจจุบัน (บน) / ตัดยอดแล้ว ✓ (ล่าง) -- ลำดับในกลุ่มคงเดิม
   const pending=rows.filter(b=>!isSettled(b)), done=rows.filter(isSettled)
   const group=(cls,label,list,start)=>list.length
-    ?`<tr class="groupRow ${cls}"><td colspan="11">${label} (${list.length} คน)</td></tr>`+list.map((b,i)=>rowHtml(b,start+i)).join('')
+    ?`<tr class="groupRow ${cls}"><td colspan="12">${label} (${list.length} คน)</td></tr>`+list.map((b,i)=>rowHtml(b,start+i)).join('')
     :''
   document.getElementById('listBody').innerHTML=
     group('pending','⏳ ยังไม่ได้ตัดยอดถึงวันที่ซื้อล่าสุด',pending,0)+
@@ -1756,10 +1756,11 @@ function rowHtml(b,i){
     return `<tr class="clickable${isSettled(b)?' settled':''}" onclick="openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">
       <td class="rank">${i+1}</td>
       <td><img class="thumb" src="${b.avatar||BLANK_PX}" onerror="this.onerror=null;this.src=BLANK_PX"></td>
-      <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div><div class="rowActs"><button class="rbtn2 view" onclick="event.stopPropagation();openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">🔎 ดูข้อมูล</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${(b.username||b.userId)+''}',this)" title="คัดลอก username ไปค้นหา/ตัดยอดในหน้าหลัก">📋 คัดลอก username</button></div></td>
+      <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div><div class="rowActs"><button class="rbtn2 view" onclick="event.stopPropagation();openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">🔎 ดูข้อมูล</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${(b.username||b.userId)+''}',this)" title="คัดลอก username ไปค้นหา/ตัดยอดในหน้าหลัก">📋 คัดลอก username</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${b.userId}',this)" title="คัดลอก User ID">🆔 คัดลอก ID</button><a class="rbtn2" href="https://www.roblox.com/users/${b.userId}/profile" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="เปิดโปรไฟล์ Roblox (แท็บใหม่)" style="text-decoration:none">👤 โปรไฟล์</a></div></td>
       <td class="money">${fmtR(b.totalSpent)}</td>
       <td class="base">${fmtR(b.commissionBase)}</td>
       <td class="buyerpay">${fmtR(buyerPay)}</td>
+      <td class="ownerpay">${fmtR(b.ownerPay!=null?b.ownerPay:Math.round((pay-buyerPay)*100)/100)}</td>
       <td>${b.outstandingPay==null?'-':(b.outstandingPay>0?'<span class="owed">'+fmtR(b.outstandingPay)+'</span>':fmtR(b.outstandingPay))}</td>
       <td class="comm">${fmtR(pay)}</td>
       <td style="color:#6b4fa3;font-weight:700">${b.purchaseCount||0}</td>
@@ -1916,6 +1917,9 @@ function renderDetail(){
   document.getElementById('status').className='status ok'
   const uname=(_listRows.find(x=>x.userId===_detailUid)||{}).username
   document.getElementById('status').textContent=_detailName+' ('+(uname&&uname!==_detailName?'@'+uname+' · ':'')+'ID '+_detailUid+')'+(from||to?' — กรองตามช่วงวันที่':'')
+  {const st=document.getElementById('status');const w=document.createElement('span');w.className='rowActs';w.style.cssText='display:inline-flex;margin:0 0 0 10px;vertical-align:middle'
+   w.innerHTML=`<button class="rbtn2" onclick="copyUid('${_detailUid}',this)">🆔 คัดลอก ID</button>`+(uname?`<button class="rbtn2" onclick="copyUid('${String(uname).replace(/[^A-Za-z0-9_]/g,'')}',this)">📋 คัดลอก username</button>`:'')+`<a class="rbtn2" href="https://www.roblox.com/users/${Number(_detailUid)}/profile" target="_blank" rel="noopener" style="text-decoration:none">👤 โปรไฟล์</a>`
+   st.appendChild(w)} // (2026-12-15) ปุ่มคัดลอก ID / โปรไฟล์ ในหน้ารายละเอียด
   document.getElementById('dItems').textContent=items.length.toLocaleString()
   document.getElementById('dAssets').textContent=items.filter(e=>e.tp!=='B').length.toLocaleString()
   document.getElementById('dBundles').textContent=items.filter(e=>e.tp==='B').length.toLocaleString()

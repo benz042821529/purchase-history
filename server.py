@@ -863,6 +863,29 @@ def fetch_inspect_log():
     return rows
 
 
+CUTOFF_RE = __import__("re").compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$")
+
+
+def cutoff_from_ts(cut):
+    """(2026-12-15) เวลา (epoch) ที่เริ่มนับยอดใหม่หลังตัดยอด (เวลาไทย)
+    'YYYY-MM-DD' (แบบเดิม) = ตัดถึงสิ้นวันนั้น → นับใหม่ตั้งแต่เที่ยงคืนถัดไป
+    'YYYY-MM-DDTHH:MM[:SS]' = ตัดยอดเป็นครั้ง ณ เวลานั้น → ซื้อหลังจากนั้นนับเป็นยอดใหม่ (วันเดียวกันก็ได้)"""
+    if not cut:
+        return 0
+    tz = datetime.timezone(datetime.timedelta(hours=7))
+    try:
+        if "T" in cut:
+            if len(cut) >= 19:
+                d = datetime.datetime.strptime(cut[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=tz) + datetime.timedelta(seconds=1)
+            else:
+                d = datetime.datetime.strptime(cut[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=tz) + datetime.timedelta(minutes=1)
+        else:
+            d = datetime.datetime.strptime(cut, "%Y-%m-%d").replace(tzinfo=tz) + datetime.timedelta(days=1)
+        return int(d.timestamp())
+    except ValueError:
+        return 0
+
+
 def add_outstanding_commission(buyers, cutoffs):
     """ค่าคอมส่วนลูกค้า (BUYER_RATE) ที่ยังค้างจ่าย = ส่วนของคนซื้อจากค่าคอม 40% จากยอดที่ซื้อหลังวันตัดยอด (หลังเที่ยงคืนของวันนั้น เวลาไทย) จนถึงตอนนี้
     คนที่ตัดยอดถึงวันซื้อล่าสุดแล้วได้ 0 ไม่ต้องดึง log; ไม่มีวันตัดยอดเลย = ค้างทั้งหมด"""
@@ -874,13 +897,7 @@ def add_outstanding_commission(buyers, cutoffs):
         if uid == OWNER_ID:
             continue
         cut = cutoffs.get(str(uid))
-        from_ts = 0
-        if cut:
-            try:
-                d = datetime.datetime.strptime(cut, "%Y-%m-%d").replace(tzinfo=tz) + datetime.timedelta(days=1)
-                from_ts = int(d.timestamp())
-            except ValueError:
-                pass
+        from_ts = cutoff_from_ts(cut)  # (2026-12-15) รองรับตัดยอดเป็นครั้ง (วัน+เวลา)
         if (b.get("lastTsAll") or 0) < from_ts:
             continue
         todo[uid] = from_ts
@@ -927,7 +944,7 @@ def commission_sheet_rows():
             b.get("displayName") or SHEET_NAME_OVERRIDES.get(uid) or b.get("username") or str(uid),
             SHEET_USERNAME_OVERRIDES.get(uid) or b.get("username") or "",
             str(uid),
-            b.get("cutoffDate") or "",
+            (b.get("cutoffDate") or "").replace("T", " "),
             datetime.datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d") if ts else "",
             b.get("outstandingPay"),
         ])
@@ -1584,7 +1601,7 @@ input[type=text]::placeholder{color:#bbb}
 .qbtn{padding:8px 14px;background:#f7f8fc;border:1.5px solid #e4e6ef;border-radius:9px;color:#888;font-size:12px;cursor:pointer;font-weight:600}
 .qbtn:hover{border-color:#4f8ef7;color:#4f8ef7}
 .qbtn.active{background:#4f8ef7;color:#fff;border-color:#4f8ef7}
-.cutoffInput{width:160px;min-width:160px;padding:6px 4px;font-size:12px}
+.cutoffInput{width:190px;min-width:190px;padding:6px 4px;font-size:12px}
 .cutoffWrap{display:flex;align-items:center;gap:6px}
 #listTbl tr.groupRow{background:transparent;box-shadow:none}
 #listTbl tr.groupRow td{position:static;background:transparent;box-shadow:none;border:none;padding:14px 4px 4px;font-size:14px;font-weight:800}
@@ -1653,7 +1670,7 @@ input[type=text]::placeholder{color:#bbb}
     </div>
     <div class="date-row" style="margin-top:10px">
       <div class="fg"><label>ตัดยอดล่าสุด</label><div class="cutoffLabel" id="cutoffLabel">-</div></div>
-      <button class="qbtn" onclick="saveDetailCutoff()">💾 บันทึกเป็นวันตัดยอดล่าสุด</button>
+      <button class="qbtn" onclick="saveDetailCutoff()">💾 บันทึกเป็นวันตัดยอดล่าสุด</button><button class="qbtn" style="background:#e9fbf1;border-color:#9fdcbd;color:#1f7a4d" onclick="saveDetailCutoff(nowTh())" title="ตัดยอดถึงเวลานี้ · ซื้อหลังจากนี้ (วันเดียวกันก็ได้) นับเป็นยอดรอบใหม่">⏱ ตัดยอดถึงตอนนี้</button>
     </div>
   </div>
   <div class="stats" id="detailStats">
@@ -1747,7 +1764,7 @@ function rowHtml(b,i){
       <td class="comm">${fmtR(pay)}</td>
       <td style="color:#6b4fa3;font-weight:700">${b.purchaseCount||0}</td>
       <td class="date-cell">${last}</td>
-      <td onclick="event.stopPropagation()"><div class="cutoffWrap"><input type="date" class="cutoffInput" value="${b.cutoffDate||''}" onchange="saveCutoff(${b.userId},this.value,this)"><span class="settledMark" title="ตัดยอดถึงวันที่ซื้อล่าสุดแล้ว">${isSettled(b)?'✓':''}</span></div></td>
+      <td onclick="event.stopPropagation()"><div class="cutoffWrap"><input type="datetime-local" class="cutoffInput" value="${cutInputVal(b.cutoffDate)}" onchange="saveCutoff(${b.userId},this.value,this)" title="ตัดยอดถึงวัน+เวลานี้ · ซื้อหลังจากนี้นับเป็นยอดใหม่"><button class="rbtn2" style="white-space:nowrap" title="ตัดยอดถึงตอนนี้ (ซื้อหลังจากนี้นับเป็นยอดใหม่ของรอบถัดไป)" onclick="saveCutoff(${b.userId},nowTh(),this)">⏱ ตอนนี้</button><span class="settledMark" title="ตัดยอดถึงวันที่ซื้อล่าสุดแล้ว">${isSettled(b)?'✓':''}</span></div></td>
     </tr>`
 }
 
@@ -1755,8 +1772,13 @@ function rowHtml(b,i){
 function isoDate(ts){const d=new Date(ts*1000);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`}
 function isSettled(b){
   const last=b.lastTsAll||b.lastTs
-  return !!(b.cutoffDate&&last&&b.cutoffDate>=isoDate(last))
+  return !!(b.cutoffDate&&last&&cutFromTs(b.cutoffDate)>last)
 }
+// (2026-12-15) ตัดยอดเป็นครั้ง: เก็บ "YYYY-MM-DDTHH:MM:SS" (เวลาไทย) · แบบเดิม "YYYY-MM-DD" = ตัดถึงสิ้นวัน
+function cutFromTs(c){if(!c)return 0;if(c.includes('T')){const s=c.length>=19?c.slice(0,19):c.slice(0,16)+':00';return Math.floor(Date.parse(s+'+07:00')/1000)+(c.length>=19?1:60)}return Math.floor(Date.parse(c+'T00:00:00+07:00')/1000)+86400}
+function nowTh(){const d=new Date(Date.now()+7*3600e3);return d.toISOString().slice(0,19)}
+function cutInputVal(c){if(!c)return '';return c.includes('T')?c.slice(0,16):c+'T23:59'}
+function fmtCut(c){if(!c)return '';const d=c.slice(0,10).split('-');const t=c.includes('T')?c.slice(11,16):'';return d[2]+'/'+d[1]+'/'+d[0]+(t?' เวลา '+t+' น.':' (ทั้งวัน)')}
 
 async function saveCutoff(uid,date,el){
   el.disabled=true
@@ -1868,11 +1890,11 @@ function quickFilter(days){
 let _detailItems=[],_detailName='',_detailUid=0,_detailCutoff=null
 
 function updateCutoffLabel(){
-  document.getElementById('cutoffLabel').textContent=_detailCutoff?_detailCutoff:'ยังไม่เคยตัดยอด'
+  document.getElementById('cutoffLabel').textContent=_detailCutoff?fmtCut(_detailCutoff):'ยังไม่เคยตัดยอด'
 }
 
-async function saveDetailCutoff(){
-  const to=document.getElementById('toDate').value
+async function saveDetailCutoff(at){
+  const to=at||document.getElementById('toDate').value
   if(!to){alert('เลือก "ถึงวันที่" ก่อน แล้วค่อยบันทึกเป็นวันตัดยอด');return}
   try{
     const res=await fetch('/api/cutoff?token='+encodeURIComponent(TOKEN),{
@@ -1880,13 +1902,14 @@ async function saveDetailCutoff(){
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({uid:_detailUid,date:to})
     })
-    if(res.ok){_detailCutoff=to;updateCutoffLabel();alert('บันทึกวันตัดยอดแล้ว: '+to);showList();loadList()} // (2026-12-08) กด Close แล้วกลับหน้ารายชื่อ + โหลดยอดใหม่เอง (เดิมต้องกดกลับ + รีเฟรชเอง)
+    if(res.ok){_detailCutoff=to;updateCutoffLabel();alert('บันทึกวันตัดยอดแล้ว: '+fmtCut(to));showList();loadList()} // (2026-12-08) กด Close แล้วกลับหน้ารายชื่อ + โหลดยอดใหม่เอง (เดิมต้องกดกลับ + รีเฟรชเอง)
     else alert('บันทึกไม่สำเร็จ')
   }catch(e){alert('เกิดข้อผิดพลาด: '+e.message)}
 }
 
 function renderDetail(){
-  const from=dateToTs(document.getElementById('fromDate').value,false)
+  let from=dateToTs(document.getElementById('fromDate').value,false)
+  if(_detailCutoff&&from!==null&&document.getElementById('fromDate').value===toISO(cutFromTs(_detailCutoff)))from=Math.max(from,cutFromTs(_detailCutoff)) // (2026-12-15) ซ่อนที่ซื้อก่อนเวลาตัดยอดในวันเดียวกัน
   const to=dateToTs(document.getElementById('toDate').value,true)
   const items=_detailItems.filter(e=>(from===null||e.ts>=from)&&(to===null||e.ts<=to))
 
@@ -1938,9 +1961,8 @@ async function openDetail(uid,name){
     _detailItems=data.entries||[];_detailName=name;_detailUid=uid;_detailCutoff=data.cutoffDate||null
     updateCutoffLabel()
     if(_detailCutoff){
-      const d=new Date(_detailCutoff+'T00:00:00')
-      d.setDate(d.getDate()+1)
-      document.getElementById('fromDate').value=toISO(Math.floor(d.getTime()/1000))
+      // (2026-12-15) เริ่มแสดงตั้งแต่หลังเวลาตัดยอด (ตัดเป็นครั้ง = วันเดียวกันได้)
+      document.getElementById('fromDate').value=toISO(cutFromTs(_detailCutoff))
       document.querySelectorAll('#detailView .qrow .qbtn').forEach(b=>b.classList.remove('active'))
     }
     renderDetail()
@@ -2290,6 +2312,8 @@ class Handler(BaseHTTPRequestHandler):
                 body     = json.loads(self.rfile.read(length).decode())
                 uid      = int(body.get("uid"))
                 date_str = (body.get("date") or "").strip() or None
+                if date_str and not CUTOFF_RE.match(date_str):
+                    raise ValueError("รูปแบบวันตัดยอดไม่ถูกต้อง")
             except Exception as e:
                 self._json(400, {"message": f"invalid body: {e}"}); return
             try:

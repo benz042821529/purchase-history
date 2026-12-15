@@ -812,14 +812,52 @@ def _fetch_commission_data_fresh(ck):
     # commissionBase ใน index สะสมมาตั้งแต่ก่อนเปลี่ยนเกณฑ์ (เดิมนับของราคา 5 โรด้วย) -- คำนวณฐานใหม่จาก log จริงทุกชิ้นด้วยเกณฑ์ปัจจุบันแทน
     # (อ่านอย่างเดียว ไม่เขียนกลับ Roblox) ถ้าดึง log ไม่สำเร็จค่อยถอยไปใช้ตัวเลขใน index
     recomputed = None
+    # (2026-12-15) วันซื้อล่าสุด + รายชื่อคนซื้อ อิงจาก log จริงด้วย (ไม่พึ่ง index อย่างเดียว)
+    #   index ฝั่งเกมเป็นคีย์เดียวที่ทุกเซิร์ฟเขียนทับ → ช่วงซื้อพร้อมกันเยอะอาจเขียนไม่ทัน = lastTs ค้าง
+    #   → "ยังไม่ได้ตัดยอด" คิดว่าไม่มียอดค้างทั้งที่มี · คนที่มี log แต่หลุดจาก index ก็เพิ่มกลับเข้ามา
+    log_last = None
+    log_rows = None
     try:
         recomputed = {}
+        log_last = {}
+        log_rows = {}
         for e in fetch_all_history(strict=True):
+            uid = e["uid"]
             if entry_earns_commission(e):
-                recomputed[e["uid"]] = recomputed.get(e["uid"], 0) + (e.get("p") or 0)
+                recomputed[uid] = recomputed.get(uid, 0) + (e.get("p") or 0)
+            ts = e.get("ts") or 0
+            if ts > log_last.get(uid, 0):
+                log_last[uid] = ts
+            r = log_rows.setdefault(uid, {"username": e.get("username") or str(uid), "totalSpent": 0, "purchaseCount": 0})
+            r["totalSpent"] += (e.get("p") or 0)
+            r["purchaseCount"] += 1
     except Exception as err:
         print(f"[commission] recompute from logs failed, using index commissionBase: {err}")
         recomputed = None
+        log_last = None
+        log_rows = None
+
+    if log_last is not None:
+        known = set()
+        for b in data:
+            uid = b.get("userId")
+            known.add(uid)
+            if log_last.get(uid, 0) > (b.get("lastTs") or 0):
+                b["lastTs"] = log_last[uid]
+        missing = [uid for uid in log_rows if uid not in known]
+        if missing:
+            print(f"[commission] {len(missing)} buyer(s) in logs but not in index -> added")
+            extra = []
+            for uid in missing:
+                r = log_rows[uid]
+                extra.append({
+                    "userId": uid, "username": r["username"], "displayName": None,
+                    "totalSpent": r["totalSpent"], "commissionBase": 0,
+                    "purchaseCount": r["purchaseCount"], "lastTs": log_last.get(uid, 0),
+                })
+            attach_avatars(extra)
+            data.extend(extra)
+        data.sort(key=lambda x: x.get("lastTs", 0), reverse=True)
 
     for b in data:
         if recomputed is not None:

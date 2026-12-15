@@ -126,12 +126,65 @@ def servers():
     return out
 
 
-def publish(line, job=""):
+# ---------- (2026-12-15) รูปแนบประกาศเต็มจอ: ฝากในหน่วยความจำชั่วคราว (ไม่ลงดิสก์) · เกมดึงด้วยรหัสสุ่ม · หมดอายุ 3 นาที ----------
+import base64 as _b64, secrets as _secrets, hmac as _hmac
+_imgs = {}
+_ilock = threading.Lock()
+IMG_TTL = 180
+IMG_MAX_W, IMG_MAX_H = 480, 270
+
+
+def _img_purge(now):
+    for k in [k for k, v in _imgs.items() if v["exp"] < now]:
+        del _imgs[k]
+
+
+def img_put(w, h, b64):
+    """รับรูป RGB ดิบ (base64) ขนาด w×h → คืน {id, k} ไว้แนบกับคำสั่ง alert"""
+    try:
+        w, h = int(w), int(h)
+    except Exception:
+        raise ValueError("ขนาดรูปไม่ถูกต้อง")
+    if not (8 <= w <= IMG_MAX_W and 8 <= h <= IMG_MAX_H):
+        raise ValueError("รูปใหญ่เกินไป")
+    if not isinstance(b64, str) or len(b64) > 4 * (IMG_MAX_W * IMG_MAX_H * 3) // 3 + 8:
+        raise ValueError("ข้อมูลรูปใหญ่เกินไป")
+    try:
+        raw = _b64.b64decode(b64, validate=True)
+    except Exception:
+        raise ValueError("ข้อมูลรูปเสีย")
+    if len(raw) != w * h * 3:
+        raise ValueError("ข้อมูลรูปไม่ครบ")
+    now = time.time()
+    iid, key = _secrets.token_urlsafe(9), _secrets.token_urlsafe(24)
+    with _ilock:
+        _img_purge(now)
+        if len(_imgs) >= 10:
+            raise ValueError("ส่งรูปถี่เกินไป รอสักครู่")
+        _imgs[iid] = {"k": key, "w": w, "h": h, "b64": b64, "exp": now + IMG_TTL}
+    return {"i": iid, "k": key}
+
+
+def img_get(iid, key):
+    """เกมดึงรูป (ไม่ต้องใช้รหัสผ่านเว็บ แต่ต้องมีรหัสสุ่มของรูปนั้น) → dict หรือ None"""
+    now = time.time()
+    with _ilock:
+        _img_purge(now)
+        e = _imgs.get(str(iid or ""))
+        if not e or not _hmac.compare_digest(e["k"].encode(), str(key or "").encode()):
+            return None
+        return {"w": e["w"], "h": e["h"], "b64": e["b64"]}
+
+
+def publish(line, job="", img=None):
     line = (line or "").strip()[:400]
     if not line:
         raise ValueError("พิมพ์คำสั่งก่อน")
     mid = uuid.uuid4().hex[:16]
-    msg = json.dumps({"v": 1, "id": mid, "t": int(time.time()), "kind": "cmd", "line": line, "job": job or ""}, ensure_ascii=False)
+    body = {"v": 1, "id": mid, "t": int(time.time()), "kind": "cmd", "line": line, "job": job or ""}
+    if isinstance(img, dict) and line.split(" ")[0] == "alert" and img_get(img.get("i"), img.get("k")):
+        body["img"] = {"i": str(img["i"]), "k": str(img["k"])}
+    msg = json.dumps(body, ensure_ascii=False)
     if len(msg.encode()) > 1000:
         raise ValueError("คำสั่งยาวเกินไป")
     url = f"https://apis.roblox.com/messaging-service/v1/universes/{_cfg['universe']}/topics/{TOPIC}"
@@ -285,7 +338,7 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <div class="card stat" style="cursor:pointer" onclick="go('ac')"><div class="l">🚨 สงสัยใช้โปร (7 วัน)</div><div class="v" id="sAc">-</div></div></div>
 <h3>ทางลัด · ส่งทุกเซิร์ฟ</h3>
 <div class="card"><div class="row"><input id="qMsg" class="in" style="flex:1;min-width:200px" placeholder="พิมพ์ข้อความประกาศ..." onkeydown="if(event.key==='Enter')quick('announce')">
-<button class="btn pri" onclick="quick('announce')">📢 ประกาศ</button><button class="btn" onclick="quick('alert')">🖥️ เต็มจอ</button></div>
+<button class="btn pri" onclick="quick('announce')">📢 ประกาศ</button><button class="btn" onclick="quick('alert')">🖥️ เต็มจอ</button><button class="btn" onclick="openImg()">🖼️ เต็มจอ + รูป</button></div>
 <div class="row" style="margin-top:10px"><button class="btn sm" onclick="askCountdown()">⏱️ นับถอยหลัง</button><button class="btn sm" onclick="send('stopcountdown','','หยุดนับถอยหลัง')">⏹️ หยุดนับ</button>
 <button class="btn sm" onclick="send('day','','กลางวัน')">☀️ กลางวัน</button><button class="btn sm" onclick="send('night','','กลางคืน')">🌙 กลางคืน</button>
 <button class="btn sm" onclick="send('serverlock','','ล็อกเซิร์ฟ')">🔒 ล็อกเซิร์ฟ</button><button class="btn sm" onclick="send('serverunlock','','ปลดล็อกเซิร์ฟ')">🔓 ปลดล็อก</button>
@@ -321,6 +374,12 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <section class="page" id="p-hist"><div class="card" id="histBox"><div class="empty">-</div></div></section>
 </main></div>
 <div class="feed" id="feed"></div>
+<div class="modal" id="imgModal"><div class="box" style="max-width:460px"><h2>🖼️ ประกาศเต็มจอ + รูป</h2><div class="dim">รูปแสดงครั้งเดียว ไม่อัปขึ้น Roblox · เว็บลบรูปเองใน 3 นาที</div>
+<input id="imMsg" class="in" style="width:100%;margin-top:10px" placeholder="ข้อความประกาศ (ต้องใส่)" maxlength="200">
+<label class="btn" style="display:block;text-align:center;margin-top:10px;cursor:pointer">📁 เลือกรูปจากเครื่อง<input id="imFile" type="file" accept="image/*" style="display:none" onchange="imgPick(this)"></label>
+<canvas id="imCv" style="display:none;width:100%;margin-top:10px;border-radius:12px;border:1.5px solid var(--line);background:#000"></canvas><div class="dim" id="imInfo" style="margin-top:4px"></div>
+<div class="row" style="justify-content:flex-start;margin-top:10px;gap:6px"><span class="dim">ความคมชัด:</span><select id="imQ" class="in" onchange="imgDraw()"><option value="320">ปกติ 320×180 (ไว)</option><option value="480">คมขึ้น 480×270 (ช้ากว่า)</option></select><select id="imSrv" class="in"></select></div>
+<div class="row"><button class="btn" onclick="closeImg()">ยกเลิก</button><button class="btn pri" id="imGo" onclick="sendImg()">ประกาศ 🖥️</button></div></div></div>
 <div class="modal" id="modal"><div class="box"><div class="row" style="justify-content:flex-start;margin:0 0 8px" id="mHead"></div><h2 id="mTitle"></h2><div class="dim" id="mText"></div><div id="mPresets" class="chips"></div><input id="mIn" class="in" style="width:100%;display:none"><div class="row"><button class="btn" id="mNo">ยกเลิก</button><button class="btn pri" id="mYes">ตกลง</button></div></div></div>
 <script>
 const CMDS=[{"i":"flame","c":"player","a":[{"t":"player","n":"player"},{"t":"color","o":true,"n":"color"}],"tg":true,"n":"fire"},{"i":"cloud","c":"player","a":[{"t":"player","n":"player"},{"t":"color","o":true,"n":"color"}],"tg":true,"n":"smoke"},{"i":"sparkles","c":"player","a":[{"t":"player","n":"player"},{"t":"color","o":true,"n":"color"}],"tg":true,"n":"sparkles"},{"i":"shield","c":"player","a":[{"t":"player","n":"player"}],"al":["ff"],"tg":true,"n":"forcefield"},{"i":"person-standing","h":true,"c":"player","a":[{"t":"player","n":"player"}],"n":"sit"},{"i":"flag","c":"player","a":[{"t":"player","n":"player"},{"t":"team","n":"team"}],"n":"team"},{"i":"heart","c":"player","a":[{"t":"player","n":"player"},{"min":1,"d":100,"max":100000,"t":"number","n":"amount"}],"al":["hp"],"n":"health"},{"i":"scissors","h":true,"c":"player","a":[{"t":"player","n":"player"}],"al":["unhat"],"n":"removehats"},{"i":"eraser","h":true,"c":"player","a":[{"t":"player","n":"player"}],"al":["cleartools"],"n":"strip"},{"i":"gift","c":"player","a":[{"t":"player","n":"player"},{"t":"tool","n":"tool"}],"n":"give"},{"i":"list","c":"player","a":[{"t":"player","n":"player"}],"n":"tools"},{"i":"megaphone","c":"comms","a":[{"t":"text","n":"message"}],"al":["m"],"n":"announce"},{"i":"mail","c":"comms","a":[{"t":"player","n":"player"},{"t":"text","n":"message"}],"al":["pm"],"n":"message"},{"i":"bell","c":"comms","a":[{"t":"text","n":"message"}],"n":"hint"},{"i":"siren","c":"comms","a":[{"t":"text","n":"message"}],"n":"alert"},{"i":"alarm-clock","c":"comms","a":[{"min":1,"d":10,"max":3600,"t":"integer","n":"seconds"},{"d":"Countdown","t":"text","o":true,"n":"label"}],"n":"countdown"},{"i":"circle-x","c":"comms","a":[],"n":"stopcountdown"},{"i":"bell-ring","c":"comms","a":[{"t":"player","n":"player"},{"t":"enum","n":"kind"},{"t":"text","n":"message"}],"n":"notify"},{"i":"bomb","h":true,"c":"fun","a":[{"t":"player","n":"player"},{"t":"boolean","o":true,"n":"deadly"}],"al":["boom"],"n":"explode"},{"i":"footprints","h":true,"c":"fun","a":[{"t":"player","n":"player"}],"n":"trip"},{"i":"rocket","h":true,"c":"fun","a":[{"t":"player","n":"player"},{"min":20,"d":150,"max":400,"t":"number","n":"power"}],"n":"rocket"},{"i":"rotate-cw","h":true,"c":"fun","a":[{"t":"player","n":"player"},{"min":1,"d":4,"max":15,"t":"number","n":"seconds"},{"min":1,"d":12,"max":30,"t":"number","n":"speed"}],"n":"spin"},{"i":"wind","h":true,"c":"fun","a":[{"t":"player","n":"player"},{"min":20,"d":150,"max":400,"t":"number","n":"power"}],"n":"fling"},{"i":"arrow-up-down","h":true,"c":"fun","a":[{"t":"player","n":"player"},{"min":1,"d":5,"max":10,"t":"integer","n":"bounces"},{"min":20,"d":90,"max":200,"t":"number","n":"power"}],"n":"bounce"},{"i":"activity","h":true,"c":"fun","a":[{"t":"player","n":"player"},{"min":1,"d":4,"max":30,"t":"number","n":"seconds"},{"min":0.1,"d":1,"max":3,"t":"number","n":"strength"}],"n":"shake"},{"i":"hand","h":true,"c":"fun","a":[{"t":"player","n":"player"},{"min":0,"d":10,"max":100,"t":"number","n":"damage"}],"n":"slap"},{"i":"activity","c":"info","a":[{"s":true,"t":"player","n":"player"}],"n":"ping"},{"i":"calendar","c":"info","a":[{"s":true,"t":"player","n":"player"}],"n":"age"},{"i":"hash","c":"info","a":[{"t":"string","n":"username"}],"n":"userid"},{"i":"at-sign","c":"info","a":[{"min":1,"t":"integer","n":"userid"}],"n":"username"},{"i":"clock","c":"info","a":[],"n":"servertime"},{"i":"chart-bar","c":"info","a":[{"s":true,"t":"player","n":"player"}],"n":"stats"},{"i":"locate","c":"info","a":[{"s":true,"t":"player","n":"player"}],"al":["pos"],"n":"position"},{"i":"calendar-clock","c":"info","a":[{"s":true,"t":"player","n":"player"}],"n":"joined"},{"i":"log-out","h":true,"c":"moderation","a":[{"t":"player","n":"player"},{"d":"Removed by staff","t":"text","o":true,"n":"reason"}],"n":"kick"},{"i":"ban","h":true,"c":"moderation","a":[{"t":"player","n":"player"},{"d":0,"t":"duration","o":true,"n":"duration"},{"d":"Banned by staff","t":"text","o":true,"n":"reason"}],"n":"ban"},{"i":"triangle-alert","h":true,"c":"moderation","a":[{"t":"player","n":"player"},{"t":"text","n":"reason"}],"n":"warn"},{"i":"file-warning","c":"moderation","a":[{"s":true,"t":"player","n":"player"}],"n":"warnings"},{"i":"eraser","h":true,"c":"moderation","a":[{"t":"player","n":"player"}],"n":"clearwarns"},{"i":"volume-x","h":true,"c":"moderation","a":[{"t":"player","n":"player"},{"d":0,"t":"duration","o":true,"n":"duration"}],"tg":true,"n":"mute"},{"i":"sticky-note","c":"moderation","a":[{"s":true,"t":"player","n":"player"},{"t":"text","n":"note"}],"n":"note"},{"i":"lock","h":true,"c":"moderation","a":[{"t":"player","n":"player"},{"d":0,"t":"duration","o":true,"n":"duration"}],"tg":true,"n":"jail"},{"i":"eraser","h":true,"c":"moderation","a":[{"s":true,"t":"player","n":"player"}],"n":"unwarn"},{"i":"volume-x","c":"moderation","a":[],"n":"muted"},{"i":"clipboard-list","c":"moderation","a":[{"s":true,"t":"player","n":"player"}],"n":"notes"},{"i":"map-pin","h":true,"c":"movement","a":[{"t":"player","n":"player"},{"t":"string","n":"to"}],"n":"tp"},{"i":"snowflake","h":true,"c":"movement","a":[{"t":"player","n":"player"}],"tg":true,"n":"freeze"},{"i":"feather","c":"movement","a":[{"t":"player","n":"player"},{"min":1,"d":60,"max":500,"t":"number","o":true,"n":"speed"}],"tg":true,"n":"fly"},{"i":"ghost","c":"movement","a":[{"t":"player","n":"player"}],"tg":true,"n":"noclip"},{"i":"arrow-up","c":"movement","a":[{"t":"player","n":"player"}],"n":"unstuck"},{"i":"flag","h":true,"c":"movement","a":[{"t":"player","n":"player"}],"n":"spawn"},{"i":"arrow-left-right","h":true,"c":"movement","a":[{"t":"player","n":"player"},{"t":"string","n":"other"}],"n":"swap"},{"i":"rocket","h":true,"c":"movement","a":[{"t":"player","n":"player"},{"min":10,"d":100,"max":500,"t":"number","o":true,"n":"power"}],"n":"launch"},{"i":"gauge","c":"player","a":[{"t":"player","n":"player"},{"min":0,"d":50,"max":500,"t":"number","n":"speed"}],"n":"speed"},{"i":"arrow-up","c":"player","a":[{"t":"player","n":"player"},{"min":0,"d":100,"max":500,"t":"number","n":"power"}],"n":"jump"},{"i":"heart-pulse","c":"player","a":[{"t":"player","n":"player"}],"n":"heal"},{"i":"skull","h":true,"c":"player","a":[{"t":"player","n":"player"}],"n":"kill"},{"i":"refresh-cw","c":"player","a":[{"t":"player","n":"player"}],"n":"respawn"},{"i":"shield-check","c":"player","a":[{"t":"player","n":"player"}],"tg":true,"n":"god"},{"i":"scaling","c":"player","a":[{"t":"player","n":"player"},{"min":0.25,"d":2,"max":6,"t":"number","n":"scale"}],"n":"size"},{"i":"eye-off","c":"player","a":[{"t":"player","n":"player"}],"tg":true,"n":"invisible"},{"i":"refresh-cw","h":true,"c":"server","a":[{"t":"player","n":"player"}],"n":"rejoin"},{"i":"users","c":"server","a":[],"n":"players"},{"i":"power","c":"server","a":[{"d":"This server is shutting down","t":"text","o":true,"n":"reason"}],"n":"shutdown"},{"i":"server","c":"server","a":[],"n":"serverinfo"},{"i":"timer","c":"server","a":[],"n":"uptime"},{"i":"activity","c":"server","a":[],"n":"fps"},{"i":"lock","c":"server","a":[],"n":"serverlock"},{"i":"lock-open","c":"server","a":[],"n":"serverunlock"},{"i":"hash","c":"server","a":[],"n":"version"},{"i":"clock","c":"world","a":[{"min":0,"d":14,"max":24,"t":"number","n":"hour"}],"n":"time"},{"i":"sun","c":"world","a":[],"n":"day"},{"i":"moon","c":"world","a":[],"n":"night"},{"i":"arrow-down","c":"world","a":[{"min":0,"d":196.2,"max":400,"t":"number","n":"gravity"}],"n":"gravity"},{"i":"cloud-fog","c":"world","a":[{"min":0,"d":300,"max":100000,"t":"number","n":"distance"}],"n":"fog"},{"i":"lightbulb","c":"world","a":[{"min":0,"d":2,"max":10,"t":"number","n":"level"}],"n":"brightness"},{"i":"trash-2","c":"world","a":[],"n":"clean"},{"i":"scan-eye","h":true,"c":"world","a":[{"t":"player","n":"player"},{"min":1,"d":90,"max":120,"t":"number","n":"fov"}],"n":"fov"}];const TH={"fire":["ไฟลุก","ใส่ไฟรอบตัว (กดซ้ำ = ปิด)"],"smoke":["ควัน","ใส่ควันรอบตัว (กดซ้ำ = ปิด)"],"sparkles":["ประกายวิบวับ","ใส่ประกายรอบตัว (กดซ้ำ = ปิด)"],"forcefield":["เกราะ","เกราะกันดาเมจ (กดซ้ำ = ปิด)"],"sit":["นั่งลง","สั่งให้นั่ง"],"team":["ย้ายทีม","ย้ายไปทีมอื่น"],"health":["ตั้งเลือด","ตั้งเลือดสูงสุด"],"removehats":["ถอดของแต่ง","ถอดไอเทมแต่งตัวออกหมด"],"strip":["เก็บของถือ","เอาไอเทมถือออกหมด"],"give":["แจกของถือ","แจกไอเทมถือจากคลัง"],"tools":["ดูของถือ","ดูว่าถือไอเทมอะไรบ้าง"],"announce":["ประกาศ","แถบข้อความให้ทุกคน"],"message":["ส่งข้อความส่วนตัว","ข้อความถึงผู้เล่นคนเดียว"],"hint":["โน้ตสั้น","โน้ตเด้งสั้นๆ ให้ทุกคน"],"alert":["ประกาศเต็มจอ","ข้อความเต็มจอให้ทุกคน"],"countdown":["นับถอยหลัง","ตัวนับถอยหลังให้ทุกคนเห็น"],"stopcountdown":["หยุดนับถอยหลัง","เอาตัวนับถอยหลังออก"],"notify":["แจ้งเตือน","โน้ตเด้งถึงคนเดียว"],"explode":["ระเบิด","ระเบิดใส่ (ไม่ตายถ้าไม่เปิด deadly)"],"trip":["ทำให้ล้ม","ล้มลงพื้น"],"rocket":["จรวด","ยิงขึ้นฟ้า"],"spin":["หมุนติ้ว","หมุนสักพัก"],"fling":["เหวี่ยง","เหวี่ยงออกไปไกลๆ"],"bounce":["เด้งดึ๋ง","เด้งสูงทุกครั้งที่ตกพื้น"],"shake":["สั่นจอ","จอสั่นสักพัก"],"slap":["ตบ","ตบกระเด็น เลือดลดนิดหน่อย"],"ping":["ดูปิง","ความหน่วงเน็ต"],"age":["อายุบัญชี","บัญชีสร้างมานานแค่ไหน"],"userid":["หา UserId","จากชื่อผู้ใช้"],"username":["หาชื่อผู้ใช้","จาก UserId"],"servertime":["เวลาเซิร์ฟ","วันเวลาเซิร์ฟ (UTC)"],"stats":["ข้อมูลตัวละคร","เลือด ความเร็ว ทีม ตำแหน่ง"],"position":["ตำแหน่ง","ยืนอยู่ตรงไหน"],"joined":["เข้ามานานเท่าไร","อยู่ในเซิร์ฟมานานแค่ไหน"],"kick":["เตะออก","เตะออกจากเซิร์ฟ"],"ban":["แบน","แบนออกจากเกม (ถาวร/ตั้งเวลา)"],"warn":["เตือน","เตือนและจดไว้"],"warnings":["ดูคำเตือน","คำเตือนของผู้เล่น"],"clearwarns":["ลบคำเตือนทั้งหมด","ล้างคำเตือน"],"mute":["ปิดแชท","ปิดแชท (กดซ้ำ = เปิด)"],"note":["จดโน้ตลับ","โน้ตที่เห็นแค่ทีมงาน"],"jail":["ขังคุก","ขังลอยฟ้า (กดซ้ำ = ปล่อย)"],"unwarn":["ลบคำเตือนล่าสุด","ลบคำเตือนอันล่าสุด"],"muted":["ใครถูกปิดแชท","รายชื่อคนที่ถูกปิดแชท"],"notes":["ดูโน้ตลับ","โน้ตของผู้เล่น"],"tp":["วาร์ปไปหาคนอื่น","วาร์ปคนหนึ่งไปหาอีกคน"],"freeze":["แช่แข็ง","ขยับไม่ได้ (กดซ้ำ = ปล่อย)"],"fly":["ให้บินได้","บินได้ (กดซ้ำ = ปิด)"],"noclip":["ทะลุกำแพง","เดินทะลุกำแพง (กดซ้ำ = ปิด)"],"unstuck":["ช่วยตัวติด","ดึงออกจากพื้น/กำแพง"],"spawn":["ส่งกลับจุดเกิด","วาร์ปไปจุดเกิด"],"swap":["สลับตำแหน่ง","สลับที่ 2 คน"],"launch":["โยนขึ้นฟ้า","โยนขึ้นตรงๆ"],"speed":["ความเร็วเดิน","ตั้งความเร็ว (ปกติ 16)"],"jump":["แรงกระโดด","ตั้งแรงกระโดด (ปกติ 50)"],"heal":["เติมเลือด","เลือดเต็ม"],"kill":["ฆ่า","เลือดหมด"],"respawn":["เกิดใหม่","โหลดตัวละครใหม่"],"god":["อมตะ","ไม่ตาย (กดซ้ำ = ปิด)"],"size":["ย่อ/ขยายตัว","เปลี่ยนขนาดตัว (ปกติ 1)"],"invisible":["ล่องหน","มองไม่เห็นตัว (กดซ้ำ = ปิด)"],"rejoin":["รีจอย","ออกแล้วเข้าเซิร์ฟเดิมใหม่"],"players":["รายชื่อคนในเซิร์ฟ","ใครอยู่ในเซิร์ฟบ้าง"],"shutdown":["ปิดเซิร์ฟ","ปิดเซิร์ฟ เตะทุกคน"],"serverinfo":["ข้อมูลเซิร์ฟ","จำนวนคน เวลาเปิด รหัส"],"uptime":["เซิร์ฟเปิดมานาน","เปิดมานานเท่าไร"],"fps":["FPS เซิร์ฟ","ความลื่นของเซิร์ฟ"],"serverlock":["ล็อกเซิร์ฟ","ไม่ให้คนนอกเข้า"],"serverunlock":["ปลดล็อกเซิร์ฟ","ให้ทุกคนเข้าได้"],"version":["เวอร์ชันแมพ","เวอร์ชันที่เซิร์ฟใช้"],"time":["ตั้งเวลา","เวลาในแมพ 0-24"],"day":["กลางวัน","ตั้งเป็นเที่ยงวัน"],"night":["กลางคืน","ตั้งเป็นเที่ยงคืน"],"gravity":["แรงโน้มถ่วง","ปกติ 196.2"],"fog":["หมอก","ระยะมองเห็น (0 = ไม่มีหมอก)"],"brightness":["ความสว่าง","0-10"],"clean":["เก็บของบนพื้น","ของที่ตกบนพื้นออก"],"fov":["มุมกล้อง","FOV ของผู้เล่น"]};
@@ -464,10 +523,27 @@ async function askCountdown(job){const v=await ask({title:'⏱️ นับถ�
  send('countdown '+n+(lab?' '+lab:''),job||'','นับถอยหลัง '+n+' วิ')}
 async function confirmShut(job,n){if(await ask({title:'ปิดเซิร์ฟ '+n+'?',text:'⚠️ ทุกคนในเซิร์ฟนี้จะโดนเตะออก',danger:true,ok:'ปิดเซิร์ฟ'}))send('shutdown',job,'ปิดเซิร์ฟ')}
 function quick(cmd){const i=document.getElementById('qMsg');const v=i.value.trim();if(!v){toast('พิมพ์ข้อความก่อน',true);i.focus();return}send(cmd+' '+v,'',cmd==='alert'?'ประกาศเต็มจอ':'ประกาศ');i.value=''}
+// (2026-12-15) ประกาศเต็มจอ + รูป: ย่อรูปในเบราว์เซอร์ → RGB ดิบ → ฝากเว็บชั่วคราว → แนบรหัสไปกับคำสั่ง alert
+let IMBMP=null;
+function openImg(){const q=document.getElementById('qMsg');document.getElementById('imMsg').value=(q&&q.value.trim())||'';
+ document.getElementById('imSrv').innerHTML='<option value="">ทุกเซิร์ฟ ('+SERVERS.filter(s=>!s.old).length+')</option>'+SERVERS.filter(s=>!s.old).map(s=>'<option value="'+s.job+'">'+esc(srvName(s.job))+' · '+(s.count||0)+' คน</option>').join('');
+ document.getElementById('imgModal').style.display='flex'}
+function closeImg(){document.getElementById('imgModal').style.display='none'}
+async function imgPick(inp){const f=inp.files&&inp.files[0];if(!f)return;try{IMBMP=await createImageBitmap(f);imgDraw()}catch(e){IMBMP=null;toast('เปิดรูปนี้ไม่ได้',true)}}
+function imgDraw(){const cv=document.getElementById('imCv');if(!IMBMP){cv.style.display='none';return}const W=+document.getElementById('imQ').value,H=Math.round(W*9/16);
+ const sc=Math.min(W/IMBMP.width,H/IMBMP.height,1)||1;const w=Math.max(8,Math.round(IMBMP.width*sc)),h=Math.max(8,Math.round(IMBMP.height*sc));cv.width=w;cv.height=h;
+ const g=cv.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,w,h);g.drawImage(IMBMP,0,0,w,h);cv.style.display='block';document.getElementById('imInfo').textContent='จะส่งขนาด '+w+'×'+h+' พิกเซล'}
+function imgRGB(){const cv=document.getElementById('imCv');const d=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data;const n=cv.width*cv.height;const o=new Uint8Array(n*3);
+ for(let i=0,j=0;i<n;i++,j+=4){o[i*3]=d[j];o[i*3+1]=d[j+1];o[i*3+2]=d[j+2]}let bin='';for(let i=0;i<o.length;i+=8192)bin+=String.fromCharCode.apply(null,o.subarray(i,i+8192));return btoa(bin)}
+async function sendImg(){const msg=document.getElementById('imMsg').value.trim();if(!msg){toast('พิมพ์ข้อความประกาศก่อน',true);return}const job=document.getElementById('imSrv').value;const B=document.getElementById('imGo');
+ let img=null;if(IMBMP){B.disabled=true;B.textContent='กำลังส่งรูป...';try{const cv=document.getElementById('imCv');img=await api('/api/admin/img',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({w:cv.width,h:cv.height,b64:imgRGB()})})}
+  catch(e){B.disabled=false;B.textContent='ประกาศ 🖥️';if(e.message!=='auth')toast('ส่งรูปไม่สำเร็จ: '+e.message,true);return}}
+ B.disabled=false;B.textContent='ประกาศ 🖥️';closeImg();send('alert '+msg,job,img?'ประกาศเต็มจอ + รูป':'ประกาศเต็มจอ',img);
+ IMBMP=null;document.getElementById('imFile').value='';document.getElementById('imCv').style.display='none';document.getElementById('imInfo').textContent='';const q=document.getElementById('qMsg');if(q)q.value=''}
 function toast(t,bad){const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="'+(bad?'bad':'')+'">'+esc(t)+'</span>';f.prepend(e);setTimeout(()=>e.remove(),3000)}
-async function send(line,job,label){if(job&&(SERVERS.find(s=>s.job===job)||{}).old){toast('เซิร์ฟนี้ยังเป็นเวอร์ชันเก่า สั่งจากเว็บไม่ได้',true);return}const jobs=job?[job]:SERVERS.filter(s=>!s.old).map(s=>s.job);if(!jobs.length){toast('ไม่มีเซิร์ฟเวอร์ชันใหม่ที่รับคำสั่งได้',true);return}
+async function send(line,job,label,img){if(job&&(SERVERS.find(s=>s.job===job)||{}).old){toast('เซิร์ฟนี้ยังเป็นเวอร์ชันเก่า สั่งจากเว็บไม่ได้',true);return}const jobs=job?[job]:SERVERS.filter(s=>!s.old).map(s=>s.job);if(!jobs.length){toast('ไม่มีเซิร์ฟเวอร์ชันใหม่ที่รับคำสั่งได้',true);return}
  const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="x" onclick="this.parentNode.remove()">✕</span><b>'+esc(label||line)+'</b><div class="dim">'+esc(line)+' → '+(job?srvName(job):'ทุกเซิร์ฟ')+'</div><div class="out dim">⏳ กำลังส่ง...</div>';f.prepend(e);
- try{const d=await api('/api/admin/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line,job})});SENT++;poll(d.id,jobs,e,0)}
+ try{const d=await api('/api/admin/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line,job,img:img||null})});SENT++;poll(d.id,jobs,e,0)}
  catch(err){if(err.message!=='auth')e.querySelector('.out').innerHTML='<span class="bad">⚠️ '+esc(err.message)+'</span>'}}
 async function poll(id,jobs,e,n){try{const d=await api('/api/admin/result?id='+encodeURIComponent(id)+'&jobs='+encodeURIComponent(jobs.join(',')));const R=d.results||{};const got=Object.keys(R).length;
  e.querySelector('.out').innerHTML=jobs.map(j=>{const r=R[j];return r?'<div class="'+(r.ok?'ok':'bad')+'">'+(r.ok?'✅ ':'⚠️ ')+srvName(j)+': '+esc(thMsg(r.msg))+'</div>':'<div>⏳ '+srvName(j)+': รอผล...</div>'}).join('');

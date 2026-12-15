@@ -2297,13 +2297,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/admin/img":  # (2026-12-15) ฝากรูปประกาศเต็มจอชั่วคราว (รหัสเว็บเท่านั้น)
+            if not self._admin_ok():
+                return
+            body = self._body(limit=1_000_000)
+            try:
+                self._json(200, ADM.img_put(body.get("w"), body.get("h"), body.get("b64")))
+            except ValueError as e:
+                self._json(400, {"message": str(e)})
+            return
         if parsed.path in ("/api/admin/run", "/api/admin/ban"):  # (2026-12-11) แผงแอดมิน
             if not self._admin_ok():
                 return
             body = self._body()
             try:
                 if parsed.path == "/api/admin/run":
-                    self._json(200, {"id": ADM.publish(str(body.get("line") or ""), str(body.get("job") or ""))})
+                    self._json(200, {"id": ADM.publish(str(body.get("line") or ""), str(body.get("job") or ""), body.get("img"))})
                 else:
                     secs = int(body.get("seconds") or 0)
                     self._json(200, ADM.ban(str(body.get("user") or ""), secs, str(body.get("reason") or ""), bool(body.get("unban"))))
@@ -2382,6 +2391,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith("/api/admin/img/"):  # (2026-12-15) เกมดึงรูปประกาศ (รหัสสุ่มของรูปนั้น · หมดอายุ 3 นาที)
+            iid = parsed.path.rsplit("/", 1)[-1]
+            key = (urllib.parse.parse_qs(parsed.query).get("k") or [""])[0]
+            d = ADM.img_get(iid, key)
+            if not d:
+                self._json(404, {"message": "not found"}); return
+            self._json(200, d); return
         if parsed.path in ("/friends", "/friends/"):
             b = FO.FO_HTML.encode()
             self.send_response(200)

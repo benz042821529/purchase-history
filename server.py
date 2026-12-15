@@ -413,6 +413,42 @@ def fetch_group_status(uids):
     return out
 
 
+GROUP_JOIN_DS  = "GroupJoin_v1"  # (2026-12-15) ในแมพจำวันที่เข้ากลุ่ม (ServerScriptService.GroupJoinTracker) → นับ 15 วันคืนโร
+GROUP_JOIN_TTL = 10 * 60
+GROUP_WAIT_DAYS = 15
+
+
+def _group_join_one(uid):
+    try:
+        d = JN._read_entry(GROUP_JOIN_DS, str(uid))
+    except Exception as e:
+        print(f"[groupjoin {uid}] {e}")
+        return None
+    if isinstance(d, dict) and d.get("s") is True and isinstance(d.get("at"), (int, float)):
+        return int(d["at"])
+    return 0  # อยู่กลุ่มมาก่อนเปิดระบบ / เข้าผ่านเว็บตอนไม่ได้อยู่ในแมพ = ไม่รู้วันที่
+
+
+def fetch_group_join_at(uids):
+    """{userId: เวลาเข้ากลุ่ม (os.time) หรือ 0 = ไม่รู้วันที่} · คนที่ถามไม่ได้จะไม่อยู่ในผล"""
+    out, need = {}, []
+    for u in dict.fromkeys(uids):
+        if not u:
+            continue
+        v = cache_get(("gjoin", u), GROUP_JOIN_TTL)
+        if v is not None:
+            out[u] = v
+        else:
+            need.append(u)
+    if need:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for u, v in zip(need, ex.map(_group_join_one, need)):
+                if v is not None:
+                    out[u] = v
+                    cache_set(("gjoin", u), v)
+    return out
+
+
 def attach_avatars(rows):
     """ใส่ b["avatar"] ให้ทุกแถว (ใช้ cache รายคน) -- เรียกทุกครั้งที่ส่งข้อมูล แม้ตารางจะมาจาก cache ก็ตาม คนที่รูปหายรอบก่อนจะถูกเติมให้
     (2026-12-01) + b["inGroup"] = อยู่กลุ่ม TangsanSoulland ไหม (True/False/None = ยังไม่รู้)"""
@@ -423,9 +459,15 @@ def attach_avatars(rows):
     except Exception as e:
         print(f"[group status] {e}")
         groups = {}
+    try:
+        joins = fetch_group_join_at([u for u in uids if groups.get(u) is True])
+    except Exception as e:
+        print(f"[group join] {e}")
+        joins = {}
     for b in rows:
         b["avatar"] = avatars.get(b.get("userId"), "")
         b["inGroup"] = groups.get(b.get("userId"))
+        b["groupJoinAt"] = joins.get(b.get("userId")) if b["inGroup"] is True else None
     return rows
 
 
@@ -1550,7 +1592,7 @@ td:last-child{border-right:1px solid #f0f2f7;border-radius:0 10px 10px 0}
 .rank{color:#bbb;font-weight:700;font-size:13px}
 .name-cell{color:#1a1a2e;font-weight:700}
 .uid-cell{color:#aaa;font-size:11px;margin-top:2px}
-.rowActs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.rowActs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.grp.wait{background:#fff4e0;color:#c77700;border-color:#f6d2a2}
 .rbtn2{padding:3px 10px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;border:1.5px solid #e4e6ef;background:#f7f8fc;color:#555;white-space:nowrap}
 .rbtn2:hover{border-color:#4f8ef7;color:#4f8ef7}
 .rbtn2.view{background:#4f8ef7;border-color:#4f8ef7;color:#fff}
@@ -1776,6 +1818,9 @@ function copyUid(uid,btn){
     if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(txt).then(done,fallback)}else{fallback()}
 }
 
+// (2026-12-15) นับ 15 วันหลังเข้ากลุ่ม (คืนโรผ่านกลุ่มได้) · รู้วันที่เฉพาะคนที่เข้ากลุ่มตอนอยู่ในแมพ
+function grp15(b){const at=Number(b.groupJoinAt)||0;if(!at)return '';const left=Math.ceil((at+15*86400-Date.now()/1000)/86400);const d=new Date((at+7*3600)*1000);const ds=String(d.getUTCDate()).padStart(2,'0')+'/'+String(d.getUTCMonth()+1).padStart(2,'0')+'/'+d.getUTCFullYear();
+ return left>0?'<span class="grp wait" title="เข้ากลุ่มเมื่อ '+ds+' · ครบ 15 วันแล้วถึงส่งโรผ่านกลุ่มได้">⏳ อีก '+left+' วันครบ 15 วัน</span>':'<span class="grp in" title="เข้ากลุ่มเมื่อ '+ds+'">✓ ครบ 15 วัน</span>'}
 function rowHtml(b,i){
     const name=b.displayName||b.username||('ID '+b.userId)
     const last=b.lastTs?fmtParts(b.lastTs).date:'-'
@@ -1784,7 +1829,7 @@ function rowHtml(b,i){
     return `<tr class="clickable${isSettled(b)?' settled':''}" onclick="openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">
       <td class="rank">${i+1}</td>
       <td><img class="thumb" src="${b.avatar||BLANK_PX}" onerror="this.onerror=null;this.src=BLANK_PX"></td>
-      <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>':(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div><div class="rowActs"><button class="rbtn2 view" onclick="event.stopPropagation();openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">🔎 ดูข้อมูล</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${(b.username||b.userId)+''}',this)" title="คัดลอก username ไปค้นหา/ตัดยอดในหน้าหลัก">📋 คัดลอก username</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${b.userId}',this)" title="คัดลอก User ID">🆔 คัดลอก ID</button><a class="rbtn2" href="https://www.roblox.com/users/${b.userId}/profile" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="เปิดโปรไฟล์ Roblox (แท็บใหม่)" style="text-decoration:none">👤 โปรไฟล์</a></div></td>
+      <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>'+grp15(b):(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div><div class="rowActs"><button class="rbtn2 view" onclick="event.stopPropagation();openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">🔎 ดูข้อมูล</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${(b.username||b.userId)+''}',this)" title="คัดลอก username ไปค้นหา/ตัดยอดในหน้าหลัก">📋 คัดลอก username</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${b.userId}',this)" title="คัดลอก User ID">🆔 คัดลอก ID</button><a class="rbtn2" href="https://www.roblox.com/users/${b.userId}/profile" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="เปิดโปรไฟล์ Roblox (แท็บใหม่)" style="text-decoration:none">👤 โปรไฟล์</a></div></td>
       <td class="money">${fmtR(b.totalSpent)}</td>
       <td class="base">${fmtR(b.commissionBase)}</td>
       <td class="buyerpay">${fmtR(buyerPay)}</td>

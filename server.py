@@ -2312,7 +2312,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             try:
                 if parsed.path == "/api/admin/run":
-                    self._json(200, {"id": ADM.publish(str(body.get("line") or ""), str(body.get("job") or ""), body.get("img"))})
+                    self._json(200, {"id": ADM.publish(str(body.get("line") or ""), str(body.get("job") or ""), body.get("img"), body.get("dur"))})
                 else:
                     secs = int(body.get("seconds") or 0)
                     self._json(200, ADM.ban(str(body.get("user") or ""), secs, str(body.get("reason") or ""), bool(body.get("unban"))))

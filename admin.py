@@ -176,7 +176,7 @@ def img_get(iid, key):
         return {"w": e["w"], "h": e["h"], "b64": e["b64"]}
 
 
-def publish(line, job="", img=None):
+def publish(line, job="", img=None, dur=None):
     line = (line or "").strip()[:400]
     if not line:
         raise ValueError("พิมพ์คำสั่งก่อน")
@@ -184,6 +184,12 @@ def publish(line, job="", img=None):
     body = {"v": 1, "id": mid, "t": int(time.time()), "kind": "cmd", "line": line, "job": job or ""}
     if isinstance(img, dict) and line.split(" ")[0] == "alert" and img_get(img.get("i"), img.get("k")):
         body["img"] = {"i": str(img["i"]), "k": str(img["k"])}
+    try:
+        dur = int(dur) if dur not in (None, "") else None
+    except Exception:
+        dur = None
+    if dur and line.split(" ")[0] == "alert" and 3 <= dur <= 120:
+        body["dur"] = dur  # (2026-12-15) เวลาแสดงประกาศเต็มจอ (วินาที)
     msg = json.dumps(body, ensure_ascii=False)
     if len(msg.encode()) > 1000:
         raise ValueError("คำสั่งยาวเกินไป")
@@ -379,6 +385,7 @@ h3{font-size:12px;font-weight:800;color:var(--dim);margin:16px 0 8px;letter-spac
 <label class="btn" style="display:block;text-align:center;margin-top:10px;cursor:pointer">📁 เลือกรูปจากเครื่อง<input id="imFile" type="file" accept="image/*" style="display:none" onchange="imgPick(this)"></label>
 <canvas id="imCv" style="display:none;width:100%;margin-top:10px;border-radius:12px;border:1.5px solid var(--line);background:#000"></canvas><div class="dim" id="imInfo" style="margin-top:4px"></div>
 <div class="row" style="justify-content:flex-start;margin-top:10px;gap:6px"><span class="dim">ความคมชัด:</span><select id="imQ" class="in" onchange="imgDraw()"><option value="320">ปกติ 320×180 (ไวสุด ~1-2 วิ)</option><option value="480">คมขึ้น 480×270 (~2-4 วิ)</option><option value="640">คมมาก 640×360 (~3-6 วิ)</option><option value="800" selected>HD 800×450 (~5-10 วิ)</option><option value="1024">สูงสุด 1024×576 (~8-15 วิ · มือถือเก่าอาจไม่ขึ้น)</option></select><select id="imSrv" class="in"></select></div>
+<div class="row" style="justify-content:flex-start;margin-top:8px;gap:6px"><span class="dim">แสดงนาน:</span><select id="imDur" class="in"><option value="">อัตโนมัติ (ตามความยาวข้อความ)</option><option value="5">5 วินาที</option><option value="10">10 วินาที</option><option value="15">15 วินาที</option><option value="20">20 วินาที</option><option value="30">30 วินาที</option><option value="45">45 วินาที</option><option value="60">1 นาที</option><option value="90">1 นาทีครึ่ง</option><option value="120">2 นาที</option></select></div>
 <div class="row"><button class="btn" onclick="closeImg()">ยกเลิก</button><button class="btn pri" id="imGo" onclick="sendImg()">ประกาศ 🖥️</button></div></div></div>
 <div class="modal" id="modal"><div class="box"><div class="row" style="justify-content:flex-start;margin:0 0 8px" id="mHead"></div><h2 id="mTitle"></h2><div class="dim" id="mText"></div><div id="mPresets" class="chips"></div><input id="mIn" class="in" style="width:100%;display:none"><div class="row"><button class="btn" id="mNo">ยกเลิก</button><button class="btn pri" id="mYes">ตกลง</button></div></div></div>
 <script>
@@ -538,12 +545,12 @@ function imgRGB(){const cv=document.getElementById('imCv');const d=cv.getContext
 async function sendImg(){const msg=document.getElementById('imMsg').value.trim();if(!msg){toast('พิมพ์ข้อความประกาศก่อน',true);return}const job=document.getElementById('imSrv').value;const B=document.getElementById('imGo');
  let img=null;if(IMBMP){B.disabled=true;B.textContent='กำลังส่งรูป...';try{const cv=document.getElementById('imCv');img=await api('/api/admin/img',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({w:cv.width,h:cv.height,b64:imgRGB()})})}
   catch(e){B.disabled=false;B.textContent='ประกาศ 🖥️';if(e.message!=='auth')toast('ส่งรูปไม่สำเร็จ: '+e.message,true);return}}
- B.disabled=false;B.textContent='ประกาศ 🖥️';closeImg();send('alert '+msg,job,img?'ประกาศเต็มจอ + รูป':'ประกาศเต็มจอ',img);
+ B.disabled=false;B.textContent='ประกาศ 🖥️';closeImg();const dur=+document.getElementById('imDur').value||null;send('alert '+msg,job,(img?'ประกาศเต็มจอ + รูป':'ประกาศเต็มจอ')+(dur?' · '+dur+' วิ':''),img,dur);
  IMBMP=null;document.getElementById('imFile').value='';document.getElementById('imCv').style.display='none';document.getElementById('imInfo').textContent='';const q=document.getElementById('qMsg');if(q)q.value=''}
 function toast(t,bad){const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="'+(bad?'bad':'')+'">'+esc(t)+'</span>';f.prepend(e);setTimeout(()=>e.remove(),3000)}
-async function send(line,job,label,img){if(job&&(SERVERS.find(s=>s.job===job)||{}).old){toast('เซิร์ฟนี้ยังเป็นเวอร์ชันเก่า สั่งจากเว็บไม่ได้',true);return}const jobs=job?[job]:SERVERS.filter(s=>!s.old).map(s=>s.job);if(!jobs.length){toast('ไม่มีเซิร์ฟเวอร์ชันใหม่ที่รับคำสั่งได้',true);return}
+async function send(line,job,label,img,dur){if(job&&(SERVERS.find(s=>s.job===job)||{}).old){toast('เซิร์ฟนี้ยังเป็นเวอร์ชันเก่า สั่งจากเว็บไม่ได้',true);return}const jobs=job?[job]:SERVERS.filter(s=>!s.old).map(s=>s.job);if(!jobs.length){toast('ไม่มีเซิร์ฟเวอร์ชันใหม่ที่รับคำสั่งได้',true);return}
  const f=document.getElementById('feed');const e=document.createElement('div');e.className='res';e.innerHTML='<span class="x" onclick="this.parentNode.remove()">✕</span><b>'+esc(label||line)+'</b><div class="dim">'+esc(line)+' → '+(job?srvName(job):'ทุกเซิร์ฟ')+'</div><div class="out dim">⏳ กำลังส่ง...</div>';f.prepend(e);
- try{const d=await api('/api/admin/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line,job,img:img||null})});SENT++;poll(d.id,jobs,e,0)}
+ try{const d=await api('/api/admin/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line,job,img:img||null,dur:dur||null})});SENT++;poll(d.id,jobs,e,0)}
  catch(err){if(err.message!=='auth')e.querySelector('.out').innerHTML='<span class="bad">⚠️ '+esc(err.message)+'</span>'}}
 async function poll(id,jobs,e,n){try{const d=await api('/api/admin/result?id='+encodeURIComponent(id)+'&jobs='+encodeURIComponent(jobs.join(',')));const R=d.results||{};const got=Object.keys(R).length;
  e.querySelector('.out').innerHTML=jobs.map(j=>{const r=R[j];return r?'<div class="'+(r.ok?'ok':'bad')+'">'+(r.ok?'✅ ':'⚠️ ')+srvName(j)+': '+esc(thMsg(r.msg))+'</div>':'<div>⏳ '+srvName(j)+': รอผล...</div>'}).join('');

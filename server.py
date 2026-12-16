@@ -1970,6 +1970,48 @@ load()
 </script></body></html>"""
 
 
+# (2026-12-16) หน้าใส่รหัสสำหรับหน้าลิงก์ลับ (ค่าคอม / จ่ายโร / ทั้งหมด / inspect) -- ทุก /api/ แนบรหัสให้เอง · ผิด = เด้งหน้าใส่รหัส
+LOGIN_GATE = r"""<script>
+(function(){
+  var K='phWebPw';
+  function get(){try{return localStorage.getItem(K)||''}catch(e){return ''}}
+  function put(v){try{v?localStorage.setItem(K,v):localStorage.removeItem(K)}catch(e){}}
+  var of=window.fetch.bind(window);
+  window.fetch=function(u,o){
+    var url=typeof u==='string'?u:(u&&u.url)||'';
+    if(url.indexOf('/api/')===0||url.indexOf(location.origin+'/api/')===0){
+      o=Object.assign({},o||{});var h=new Headers(o.headers||{});h.set('X-Password',get());o.headers=h;
+      return of(u,o).then(function(r){if(r.status===401||r.status===423){put('');show(r.status===423?'ใส่รหัสผิดหลายครั้ง รอ 10 นาทีแล้วลองใหม่':'')}return r});
+    }
+    return of(u,o);
+  };
+  function show(msg){
+    if(document.getElementById('pwGate'))return;
+    var d=document.createElement('div');d.id='pwGate';
+    d.innerHTML='<div style="position:fixed;inset:0;background:rgba(15,18,30,.92);z-index:99999;display:flex;align-items:center;justify-content:center;font-family:Segoe UI,sans-serif">'+
+      '<form id="pwForm" style="background:#fff;border-radius:16px;padding:26px 24px;width:min(340px,92vw);text-align:center">'+
+      '<div style="font-size:30px">🔒</div><div style="font-weight:800;font-size:18px;margin:6px 0 4px;color:#1a1a2e">ใส่รหัสเว็บ</div>'+
+      '<div style="font-size:12px;color:#888;margin-bottom:14px">รหัสเดียวกับหน้าแรกและแผงแอดมิน</div>'+
+      '<input id="pwIn" type="password" autocomplete="current-password" style="width:100%;padding:11px 12px;border:1.5px solid #e4e6ef;border-radius:10px;font-size:15px" placeholder="รหัสผ่าน">'+
+      '<div id="pwMsg" style="color:#ef4444;font-size:12px;min-height:18px;margin:8px 0">'+(msg||'')+'</div>'+
+      '<button style="width:100%;padding:11px;border:none;border-radius:10px;background:#4f8ef7;color:#fff;font-weight:700;font-size:15px;cursor:pointer">เข้าสู่ระบบ</button></form></div>';
+    (document.body||document.documentElement).appendChild(d);
+    var f=document.getElementById('pwForm'),i=document.getElementById('pwIn'),m=document.getElementById('pwMsg');i.focus();
+    f.onsubmit=function(e){e.preventDefault();m.textContent='กำลังตรวจ...';
+      of('/api/auth',{headers:{'X-Password':i.value}}).then(function(r){
+        if(r.ok){put(i.value);location.reload()}
+        else{m.textContent=r.status===423?'ใส่รหัสผิดหลายครั้ง รอ 10 นาทีแล้วลองใหม่':'รหัสไม่ถูกต้อง';i.select()}
+      }).catch(function(){m.textContent='เชื่อมต่อไม่ได้ ลองใหม่'})};
+  }
+  if(!get()){document.addEventListener('DOMContentLoaded',function(){show('')})}
+})();
+</script>"""
+
+
+def with_login(html):
+    return html.replace("<head>", "<head>" + LOGIN_GATE, 1)
+
+
 COMMISSION_HTML = """<!DOCTYPE html>
 <html lang="th">
 <head>
@@ -2755,7 +2797,18 @@ class Handler(BaseHTTPRequestHandler):
         return fwd.split(",")[0].strip() if fwd else self.client_address[0]
 
     def _check_auth(self):
-        return self.headers.get("X-Password", "") == PASSWORD
+        """(2026-12-16) รหัสเว็บ (PASSWORD บน Render) · ลิงก์ลับอย่างเดียวใช้ดูข้อมูลไม่ได้แล้ว · ผิด 5 ครั้ง = ล็อก 10 นาที (เหมือนแผงแอดมิน)"""
+        given = self.headers.get("X-Password", "")
+        if not given or not PASSWORD or PASSWORD == "admin":
+            return False
+        ip = self._client_ip()
+        if ADM.locked(ip):
+            return False
+        if given.isascii() and hmac.compare_digest(given.encode(), PASSWORD.encode()):
+            ADM.note_ok(ip)
+            return True
+        ADM.note_fail(ip)
+        return False
 
     def _check_view(self):
         return token_ok(self.headers.get("X-View-Token", ""))
@@ -2820,7 +2873,7 @@ class Handler(BaseHTTPRequestHandler):
             if r is not None:
                 self._json(*r); return
         if parsed.path == "/api/item-details":
-            if not (self._check_auth() or self._check_view()):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             try:
                 length = int(self.headers.get("Content-Length", 0))
@@ -2831,7 +2884,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"message": str(e)})
         elif parsed.path in ("/api/payout/create", "/api/payout/settle", "/api/payout/cancel"):
             p = urllib.parse.parse_qs(parsed.query)
-            if not (self._check_auth() or self._check_view() or token_ok((p.get("token") or [""])[0])):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             body = self._body()
             uids = body.get("uids")
@@ -2851,7 +2904,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/cutoff":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]
-            if not (self._check_auth() or self._check_view() or token_ok(token)):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             try:
                 length   = int(self.headers.get("Content-Length", 0))
@@ -2942,7 +2995,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, load_looks())
             return
         if parsed.path.startswith("/all/") and token_ok(parsed.path[5:]):
-            b = ALL_HTML.replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
+            b = with_login(ALL_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html;charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -2950,7 +3003,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b)
             return
         if parsed.path.startswith("/inspect/") and token_ok(parsed.path[len("/inspect/"):]):
-            b = INSPECT_HTML.replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
+            b = with_login(INSPECT_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html;charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -2960,7 +3013,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/inspect-log":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]
-            if not (self._check_auth() or self._check_view() or token_ok(token)):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             try:
                 self._json(200, {"rows": fetch_inspect_log()})
@@ -3013,7 +3066,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"message": str(e)})
             return
         if parsed.path == "/api/joins":
-            if not (self._check_auth() or self._check_view()):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             mode = (urllib.parse.parse_qs(parsed.query).get("mode") or ["both"])[0]
             try:
@@ -3023,12 +3076,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"message": str(e)})
             return
         if parsed.path == "/api/joins/diag":  # (2026-12-09) หาสาเหตุคนในเซิร์ฟไม่ขึ้น
-            if not (self._check_auth() or self._check_view()):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             self._json(200, JN.diag())
             return
         if parsed.path == "/api/joins/groups":  # (2026-12-09) เข้ากลุ่ม TangsanSoulland แล้วหรือยัง (จำไว้ 10 นาที)
-            if not (self._check_auth() or self._check_view()):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             raw = (urllib.parse.parse_qs(parsed.query).get("ids") or [""])[0]
             ids = [int(x) for x in raw.split(",") if x.strip().isdigit()][:50]
@@ -3039,14 +3092,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {})
             return
         if parsed.path == "/api/joins/avatars":
-            if not (self._check_auth() or self._check_view()):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             raw = (urllib.parse.parse_qs(parsed.query).get("ids") or [""])[0]
             ids = [int(x) for x in raw.split(",") if x.strip().isdigit()][:100]
             self._json(200, {str(k): v for k, v in fetch_avatars(ids).items()})
             return
         if parsed.path.startswith("/payout/") and token_ok(parsed.path[len("/payout/"):]):
-            b = PAYOUT_HTML.replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
+            b = with_login(PAYOUT_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html;charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -3055,7 +3108,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path in ("/api/payout/preview", "/api/payout/batches", "/api/payout/csv"):
             p = urllib.parse.parse_qs(parsed.query)
-            if not (self._check_auth() or self._check_view() or token_ok((p.get("token") or [""])[0])):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             try:
                 if parsed.path == "/api/payout/preview":
@@ -3079,7 +3132,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"message": str(e)})
             return
         if parsed.path.startswith("/commission/") and token_ok(parsed.path[len("/commission/"):]):
-            b = (COMMISSION_HTML.replace("__VIEW_TOKEN__", VIEW_TOKEN)
+            b = (with_login(COMMISSION_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN)
                  .replace("__COMMISSION_RATE__", repr(COMMISSION_RATE))
                  .replace("__BUYER_RATE__", repr(BUYER_RATE))).encode()
             self.send_response(200)
@@ -3121,13 +3174,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(401, {"message": "Unauthorized"}); return
             self._api(parsed.query)
         elif parsed.path == "/api/all-history":
-            if not (self._check_auth() or self._check_view()):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             self._api_all(parsed.query)
         elif parsed.path == "/api/commission":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]
-            if not (self._check_auth() or self._check_view() or token_ok(token)):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             from_s = (p.get("from") or [""])[0]
             to_s   = (p.get("to")   or [""])[0]
@@ -3158,7 +3211,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/commission-xlsx":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]
-            if not (self._check_auth() or self._check_view() or token_ok(token)):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             try:
                 data = build_xlsx(SHEET_HEADERS, commission_sheet_rows(), "ตัดยอดค่าคอม")
@@ -3176,7 +3229,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/payout-csv":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]
-            if not (self._check_auth() or self._check_view() or token_ok(token)):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             try:
                 rows, skipped = payout_csv_rows()
@@ -3199,7 +3252,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/commission-detail":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]
-            if not (self._check_auth() or self._check_view() or token_ok(token)):
+            if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
             try:
                 uid = int((p.get("uid") or ["0"])[0])

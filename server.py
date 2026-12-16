@@ -406,6 +406,7 @@ def member_users(uids):
 GROUP_ID        = 1058733592   # TangsanSoulland
 GROUP_TTL       = 10 * 60      # จำสถานะสมาชิกกลุ่มรายคน 10 นาที
 GROUP_MISS_TTL  = 60
+GROUP_IN_TTL    = 30 * 60
 
 
 def _group_status_one(uid):
@@ -427,8 +428,9 @@ def fetch_group_status(uids):
     for u in dict.fromkeys(uids):
         if not u:
             continue
-        v = cache_get(("group", u), GROUP_TTL)
-        if v is not None:
+        # (2026-12-17) อยู่กลุ่มแล้ว (True) แทบไม่เปลี่ยน → จำ 30 นาที · ยังไม่เข้า (False) จำ 10 นาทีเหมือนเดิม (เข้ากลุ่มแล้วจะขึ้นเร็ว)
+        v = cache_get(("group", u), GROUP_IN_TTL)
+        if v is not None and (v is True or cache_get(("group", u), GROUP_TTL) is not None):
             out[u] = v
         elif cache_get(("groupmiss", u), GROUP_MISS_TTL) is None:
             need.append(u)
@@ -448,8 +450,12 @@ GROUP_JOIN_TTL = 10 * 60
 GROUP_WAIT_DAYS = 15
 
 
+GROUP_JOIN_KNOWN_TTL = 6 * 3600  # (2026-12-17) วันที่เข้ากลุ่มที่รู้แล้วไม่เปลี่ยน → จำนานขึ้น (เดิมถามใหม่ทุกคนทุก 10 นาที = อีกต้นเหตุ 429)
+
+
 def _group_join_one(uid):
     try:
+        _ulog_pace()
         d = JN._read_entry(GROUP_JOIN_DS, str(uid))
     except Exception as e:
         print(f"[groupjoin {uid}] {e}")
@@ -465,13 +471,13 @@ def fetch_group_join_at(uids):
     for u in dict.fromkeys(uids):
         if not u:
             continue
-        v = cache_get(("gjoin", u), GROUP_JOIN_TTL)
-        if v is not None:
+        v = cache_get(("gjoin", u), GROUP_JOIN_KNOWN_TTL)
+        if v is not None and (v > 0 or cache_get(("gjoin", u), GROUP_JOIN_TTL) is not None):
             out[u] = v
         else:
             need.append(u)
     if need:
-        with ThreadPoolExecutor(max_workers=8) as ex:
+        with ThreadPoolExecutor(max_workers=4) as ex:
             for u, v in zip(need, ex.map(_group_join_one, need)):
                 if v is not None:
                     out[u] = v
@@ -807,13 +813,13 @@ def _fetch_all_history_full(from_ts=None, to_ts=None, strict=False):
 # เดิมทุกครั้งที่ cache หมด (5 นาที) จะดึง log ทุกคนใหม่หมด (หลายร้อยครั้งพร้อมกัน) → Roblox ตอบ 429 Too Many Requests
 #   → "โหลด log ไม่ครบ" / หน้าค้าง · และรีเฟรชซ้ำยิ่งโดนจำกัดหนักขึ้น
 # ตอนนี้: จำ log รายคนไว้ในหน่วยความจำ · ดึงใหม่เฉพาะคนที่ (1) ยังไม่เคยดึง (2) index บอกว่าซื้อใหม่หลังดึงล่าสุด
-#   (3) ไม่ได้ดึงมานานเกิน 30 นาที (ทีละไม่เกิน 30 คนต่อรอบ กัน index ค้าง) · ยิงพร้อมกันแค่ 4
+#   (3) ไม่ได้ดึงมานานเกิน 60 นาที (ทีละไม่เกิน 30 คนต่อรอบ กัน index ค้าง) · ยิงพร้อมกันแค่ 4
 # หน้าสร้างไฟล์จ่ายโร/ไฟล์ตัดยอดยังดึงสดรายคนเหมือนเดิม (fresh) — ส่วนนี้ใช้แค่หน้าดูยอด
 _ulog: dict = {}            # uid -> {"e": [entries], "last": ts ล่าสุดใน log, "t": เวลาที่ดึง}
 _ulog_lock = threading.Lock()
 _keys_state = {"t": 0, "keys": None}
 KEYS_TTL = 10 * 60
-ULOG_MAX_AGE = 30 * 60
+ULOG_MAX_AGE = 60 * 60
 ULOG_REFRESH_PER_CALL = 30
 ULOG_WORKERS = 4
 
@@ -3465,7 +3471,8 @@ class Handler(BaseHTTPRequestHandler):
                     buyers = fetch_commission_data()
                 cutoffs = load_cutoffs()
                 # วันซื้อล่าสุดตลอดกาล (ไม่ขึ้นกับช่วงที่กรอง) -- ใช้ตัดสินว่าตัดยอดถึงปัจจุบันแล้วหรือยัง
-                last_all = {str(x.get("userId")): x.get("lastTs") or 0 for x in fetch_commission_data()}
+                _all_rows = buyers if not (from_ts or to_ts) else fetch_commission_data()  # (2026-12-17) ไม่ดึงซ้ำถ้าเป็นชุดเดียวกัน
+                last_all = {str(x.get("userId")): x.get("lastTs") or 0 for x in _all_rows}
                 for b in buyers:
                     b["cutoffDate"] = cutoffs.get(str(b.get("userId")))
                     b["lastTsAll"]  = max(last_all.get(str(b.get("userId")), 0), b.get("lastTs") or 0)
@@ -3614,7 +3621,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+# (2026-12-17) อุ่นข้อมูลไว้ล่วงหน้า: เปิดเว็บแล้วใช้ข้อมูลที่โหลดไว้ทันที ไม่ต้องรอดึงจาก Roblox ตอนกดเปิดหน้า
+#   รอบแรกหลังเว็บเริ่ม = ดึงทุกคน (ช้าๆ ไม่เกิน ~5 ครั้ง/วิ) · รอบต่อไปทุก 100 วิ ดึงเฉพาะคนที่ซื้อเพิ่ม/ข้อมูลเก่า
+WARM_EVERY = 100
+
+
+def _warm_loop():
+    time.sleep(5)
+    while True:
+        t0 = time.time()
+        try:
+            fetch_all_history()
+            fetch_commission_data()
+        except Exception as e:
+            print(f"[warm] {e}")
+        print(f"[warm] done in {time.time() - t0:.1f}s · cached logs {len(_ulog)}")
+        time.sleep(WARM_EVERY)
+
+
 if __name__ == "__main__":
+    threading.Thread(target=_warm_loop, daemon=True).start()
     if not API_KEY:
         print("⚠️  ไม่พบ API_KEY — ตั้งค่า environment variable ก่อน")
     print(f"\n Purchase History  →  http://localhost:{PORT}\n")

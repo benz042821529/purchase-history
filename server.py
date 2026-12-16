@@ -689,7 +689,9 @@ def fetch_item_details(items):
     return result
 
 
-def list_all_keys(ds_name=DS_NAME, prefix="P_"):
+def list_all_keys(ds_name=DS_NAME, prefix="P_", strict=False):
+    """strict=True (2026-12-16): ไล่รายชื่อ key ไม่สำเร็จ = raise แทนการคืนรายชื่อว่าง/ไม่ครบ
+    (เคส: Roblox ตอบ error ตอนไล่ key → ได้ [] → หน้าค่าคอม "ฐานค่าคอม/ค้างจ่าย" เป็น 0 ทุกคน และจำผิดไว้ 5 นาที)"""
     keys = []
     cursor = None
     while True:
@@ -704,6 +706,8 @@ def list_all_keys(ds_name=DS_NAME, prefix="P_"):
                 break
         except Exception as e:
             print(f"[list_keys] {e}")
+            if strict:
+                raise
             break
     return keys
 
@@ -740,7 +744,13 @@ def fetch_all_history(from_ts=None, to_ts=None, strict=False):
         return cached
     failed = []
 
-    keys = list_all_keys()
+    try:
+        keys = list_all_keys(strict=True)
+    except Exception as e:
+        # ไล่รายชื่อคนซื้อไม่สำเร็จ = ข้อมูลไม่ครบแน่นอน → ห้ามคืน [] เฉยๆ (เคยทำให้ยอดเป็น 0 ทุกคน) และไม่จำไว้
+        if strict:
+            raise HistoryIncomplete(f"ไล่รายชื่อ log ไม่สำเร็จ: {e}")
+        return []
 
     def fetch_for_key(key):
         if not key.startswith("P_"):

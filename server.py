@@ -2349,7 +2349,7 @@ input[type=text]::placeholder{color:#bbb}
 /* (2026-12-17) เจ้าของขอซ่อนคอลัมน์ที่ไม่ได้ใช้: ฐานค่าคอม / คนซื้อได้ 25% / เจ้าของแมพได้ 15% / จำนวนครั้ง (ทุกขนาดจอ · ข้อมูลยังอยู่ ลบบรรทัดนี้ = กลับมา) */
 #listTbl th.h-base,#listTbl th.h-buyer,#listTbl th.h-owner,#listTbl th.h-count,#listTbl td.base,#listTbl td.buyerpay,#listTbl td.ownerpay,#listTbl td.cnt{display:none!important}
 /* (2026-12-17) จอเล็ก/มือถือ: แถวตาราง → การ์ดทีละคน (เดิมช่องตัดยอดตรึงขวากว้าง ~310px บังชื่อ/ยอดเกือบทั้งจอ)
-   บน: รูป + ชื่อ + ป้าย · กลาง: ตัวเลข 3 ช่องต่อแถว (ค้างจ่ายเด่นสุด) · ล่าง: ตัดยอด เต็มความกว้าง */
+   บน: รูป + ชื่อ + ป้าย · กลาง: ตัวเลข 2 ช่องต่อแถว (ค้างจ่ายเด่นสุด) · ล่าง: ตัดยอด เต็มความกว้าง */
 @media (max-width:900px){
   .tbl-wrap{overflow-x:visible}
   #listTbl,#listTbl tbody{display:block;width:100%}
@@ -2361,7 +2361,7 @@ input[type=text]::placeholder{color:#bbb}
   #listTbl tr.clickable td.rank{display:none}
   #listTbl tr.clickable td:nth-child(2){flex:0 0 48px}
   #listTbl tr.clickable td:nth-child(3){flex:1 1 calc(100% - 60px);min-width:0}
-  #listTbl tr.clickable td[data-label]{flex:1 1 calc(33.33% - 6px);min-width:92px;background:#f7f8fc;border-radius:10px;padding:7px 8px;font-size:13px;font-weight:700}
+  #listTbl tr.clickable td[data-label]{flex:1 1 calc(50% - 6px);min-width:120px;background:#f7f8fc;border-radius:10px;padding:7px 8px;font-size:13px;font-weight:700}
   #listTbl tr.clickable td[data-label]::before{content:attr(data-label);display:block;font-size:10px;color:#999;font-weight:600;margin-bottom:2px}
   #listTbl tr.clickable td.owedcell{background:#fff0f5}
   #listTbl tr.clickable td.cutcell{flex:1 1 100%;background:#f0f6ff}

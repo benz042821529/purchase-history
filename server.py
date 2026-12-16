@@ -736,7 +736,7 @@ class HistoryIncomplete(Exception):
     pass
 
 
-def fetch_all_history(from_ts=None, to_ts=None, strict=False):
+def _fetch_all_history_full(from_ts=None, to_ts=None, strict=False):
     """strict=True: ถ้ามีคนไหนดึง log ไม่สำเร็จ ให้ raise HistoryIncomplete แทนการคืนข้อมูลที่ขาดไป (ใช้ตอนคิดค่าคอม)"""
     ck = ("all", from_ts, to_ts)
     cached = cache_get(ck, 300)
@@ -802,6 +802,185 @@ def fetch_all_history(from_ts=None, to_ts=None, strict=False):
         return all_entries
     cache_set(ck, all_entries)
     return all_entries
+
+# ==================== (2026-12-17) log ทุกคน แบบจำรายคน ====================
+# เดิมทุกครั้งที่ cache หมด (5 นาที) จะดึง log ทุกคนใหม่หมด (หลายร้อยครั้งพร้อมกัน) → Roblox ตอบ 429 Too Many Requests
+#   → "โหลด log ไม่ครบ" / หน้าค้าง · และรีเฟรชซ้ำยิ่งโดนจำกัดหนักขึ้น
+# ตอนนี้: จำ log รายคนไว้ในหน่วยความจำ · ดึงใหม่เฉพาะคนที่ (1) ยังไม่เคยดึง (2) index บอกว่าซื้อใหม่หลังดึงล่าสุด
+#   (3) ไม่ได้ดึงมานานเกิน 30 นาที (ทีละไม่เกิน 30 คนต่อรอบ กัน index ค้าง) · ยิงพร้อมกันแค่ 4
+# หน้าสร้างไฟล์จ่ายโร/ไฟล์ตัดยอดยังดึงสดรายคนเหมือนเดิม (fresh) — ส่วนนี้ใช้แค่หน้าดูยอด
+_ulog: dict = {}            # uid -> {"e": [entries], "last": ts ล่าสุดใน log, "t": เวลาที่ดึง}
+_ulog_lock = threading.Lock()
+_keys_state = {"t": 0, "keys": None}
+KEYS_TTL = 10 * 60
+ULOG_MAX_AGE = 30 * 60
+ULOG_REFRESH_PER_CALL = 30
+ULOG_WORKERS = 4
+
+
+_refresh_lock = threading.Lock()
+_pace_lock = threading.Lock()
+_pace_next = [0.0]
+ULOG_MIN_GAP = 0.2  # วิ ระหว่างการยิงแต่ละครั้ง (≈5 ครั้ง/วิ) กันโดน 429
+
+
+def _ulog_pace():
+    with _pace_lock:
+        now = time.time()
+        wait = _pace_next[0] - now
+        _pace_next[0] = max(now, _pace_next[0]) + ULOG_MIN_GAP
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _index_last_ts():
+    """{uid: lastTs} จาก index คนซื้อ (1 request · จำ 60 วิ) · อ่านไม่ได้ = {}"""
+    c = cache_get(("idxlast",), 60)
+    if c is not None:
+        return c
+    try:
+        data = roblox_get(f"{BASE}/standard-datastores/datastore/entries/entry",
+                          {"datastoreName": COMMISSION_DS_NAME, "entryKey": COMMISSION_KEY})
+    except Exception as e:
+        print(f"[idxlast] {e}")
+        return {}
+    m = {}
+    if isinstance(data, list):
+        for b in data:
+            try:
+                m[int(b.get("userId"))] = b.get("lastTs") or 0
+            except Exception:
+                pass
+    cache_set(("idxlast",), m)
+    return m
+
+
+def _all_log_keys():
+    st = _keys_state
+    if st["keys"] is not None and time.time() - st["t"] < KEYS_TTL:
+        return st["keys"]
+    try:
+        keys = list_all_keys(strict=True)
+    except Exception as e:
+        if st["keys"] is not None:
+            print(f"[log keys] ใช้รายชื่อชุดเดิม: {e}")
+            return st["keys"]
+        raise
+    st["keys"], st["t"] = keys, time.time()
+    return keys
+
+
+def fetch_all_history(from_ts=None, to_ts=None, strict=False, fresh=False):
+    """strict=True: ถ้ามีคนไหนดึง log ไม่สำเร็จ ให้ raise HistoryIncomplete แทนการคืนข้อมูลที่ขาดไป (ใช้ตอนคิดค่าคอม)
+    fresh=True: ดึงทุกคนสดแบบเดิม (ไม่ใช้ข้อมูลที่จำไว้)"""
+    if fresh:
+        return _fetch_all_history_full(from_ts, to_ts, strict)
+    ck = ("all2", from_ts, to_ts)
+    hit = cache_get(ck, 30)
+    if hit is not None:
+        return hit
+    # หลายคำขอพร้อมกัน (หน้าหลัก + ช่วงวันที่ + หน้าจ่ายโร) → ให้รอกันทีละอัน ไม่ยิง Roblox ซ้ำคนเดิมพร้อมกัน
+    with _refresh_lock:
+        hit = cache_get(ck, 30)
+        if hit is not None:
+            return hit
+        return _fetch_all_history_cached(from_ts, to_ts, strict, ck)
+
+
+def _fetch_all_history_cached(from_ts, to_ts, strict, ck):
+    try:
+        keys = _all_log_keys()
+    except Exception as e:
+        if strict:
+            raise HistoryIncomplete(f"ไล่รายชื่อ log ไม่สำเร็จ: {e}")
+        return []
+    uids = []
+    for k in keys:
+        if k.startswith("P_"):
+            try:
+                uids.append(int(k[2:]))
+            except ValueError:
+                pass
+    idx = _index_last_ts()
+    now = time.time()
+    must, optional = [], []
+    with _ulog_lock:
+        for u in uids:
+            c = _ulog.get(u)
+            if c is None or (idx.get(u) or 0) > c["last"]:
+                must.append(u)
+            elif now - c["t"] > ULOG_MAX_AGE:
+                optional.append((c["t"], u))
+    optional.sort()
+    optional = [u for _, u in optional[:ULOG_REFRESH_PER_CALL]]
+
+    def get_one(u):
+        _ulog_pace()
+        ents = fetch_history(u)
+        return u, ents
+
+    def run(lst):
+        bad = []
+        if not lst:
+            return bad
+        with ThreadPoolExecutor(max_workers=ULOG_WORKERS) as ex:
+            for u, ents in ex.map(get_one, lst):
+                if ents is None:
+                    bad.append(u)
+                    continue
+                for e in ents:
+                    e["uid"] = u
+                last = max((e.get("ts") or 0) for e in ents) if ents else 0
+                with _ulog_lock:
+                    _ulog[u] = {"e": ents, "last": max(last, idx.get(u) or 0) if ents else (idx.get(u) or 0), "t": time.time()}
+        return bad
+
+    failed = run(must + optional)
+    for rnd in range(2):  # พลาด (429/5xx) → ลองใหม่ทีละคนช้าๆ
+        if not failed:
+            break
+        time.sleep(1.5 * (rnd + 1))
+        retry, failed = failed, []
+        for u in retry:
+            failed += run([u])
+            time.sleep(0.2)
+    must_set = set(must)
+    hard_fail = [u for u in failed if u in must_set or u not in _ulog]
+    if failed:
+        print(f"[fetch_all_history] ดึงไม่สำเร็จ {len(failed)} คน (ข้อมูลไม่ครบจริง {len(hard_fail)} คน): {failed[:10]}")
+    if hard_fail and strict:
+        raise HistoryIncomplete(f"โหลด log ไม่ครบ {len(hard_fail)} คน")
+
+    out = []
+    with _ulog_lock:
+        for u in uids:
+            c = _ulog.get(u)
+            if not c:
+                continue
+            for e in c["e"]:
+                ts = e.get("ts", 0)
+                if from_ts and ts < from_ts:
+                    continue
+                if to_ts and ts > to_ts:
+                    continue
+                out.append(dict(e))
+    need_names = list({e["uid"] for e in out if not e.get("username")})
+    if need_names:
+        names = batch_usernames(need_names)
+        with _ulog_lock:
+            for u in need_names:
+                c = _ulog.get(u)
+                if c:
+                    for e in c["e"]:
+                        e["username"] = names.get(u, str(u))
+        for e in out:
+            if not e.get("username"):
+                e["username"] = names.get(e["uid"], str(e["uid"]))
+    out.sort(key=lambda x: x.get("ts") or 0, reverse=True)
+    if not hard_fail:
+        cache_set(ck, out)
+    return out
+
 
 
 # ต้องตรงกับ COMMISSION_MIN_PRICE ใน ServerScriptService.Admin.PurchaseHistoryServer (ฝั่งเกม)
@@ -2439,7 +2618,9 @@ async function downloadPayout(){
   }finally{btn.disabled=false;btn.textContent=label}
 }
 
+let _listReq=0
 async function loadList(){
+  const myReq=++_listReq  // (2026-12-17) เปลี่ยนวันที่ระหว่างโหลด → ใช้ผลของคำขอล่าสุดเท่านั้น
   const status=document.getElementById('status')
   status.className='status';status.textContent='กำลังโหลด...'
   document.getElementById('listStats').style.display='none'
@@ -2451,8 +2632,10 @@ async function loadList(){
   if(to!==null)params.set('to',to)
   try{
     const res=await fetch('/api/commission?'+params)
+    if(myReq!==_listReq)return
     if(res.status===401||res.status===403){status.className='status err';status.textContent='ลิงก์ไม่ถูกต้อง';return}
     const data=await res.json()
+    if(myReq!==_listReq)return
     if(!res.ok){status.className='status err';status.textContent='Error: '+(data.message||res.status);return}
     const rows=data.buyers||[]
     document.getElementById('lPeople').textContent=data.ranged?'คนที่ซื้อในช่วงนี้':'คนที่เคยซื้อ'

@@ -966,7 +966,7 @@ def cutoff_from_ts(cut):
         return 0
 
 
-def add_outstanding_commission(buyers, cutoffs):
+def add_outstanding_commission(buyers, cutoffs, entries=None):
     """ค่าคอมส่วนลูกค้า (BUYER_RATE) ที่ยังค้างจ่าย = ส่วนของคนซื้อจากค่าคอม 40% จากยอดที่ซื้อหลังวันตัดยอด (หลังเที่ยงคืนของวันนั้น เวลาไทย) จนถึงตอนนี้
     คนที่ตัดยอดถึงวันซื้อล่าสุดแล้วได้ 0 ไม่ต้องดึง log; ไม่มีวันตัดยอดเลย = ค้างทั้งหมด"""
     tz = datetime.timezone(datetime.timedelta(hours=7))
@@ -982,11 +982,19 @@ def add_outstanding_commission(buyers, cutoffs):
         if (b.get("lastTsAll") or 0) < from_ts:
             continue
         todo[uid] = from_ts
-    def work(item):
-        uid, from_ts = item
-        return uid, fetch_history(uid, from_ts=from_ts or None)
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        results = dict(ex.map(work, todo.items()))
+    if entries is not None:
+        # (2026-12-16) ใช้ log ที่โหลดไว้แล้ว (fetch_all_history) แทนการดึงทีละคน = เร็วขึ้นมาก · ใช้แค่หน้าดูยอด ไม่ใช้ตอนสร้างชุดจ่าย
+        results = {uid: [] for uid in todo}
+        for e in entries:
+            uid = e.get("uid")
+            if uid in todo and (e.get("ts") or 0) >= (todo[uid] or 0):
+                results[uid].append(e)
+    else:
+        def work(item):
+            uid, from_ts = item
+            return uid, fetch_history(uid, from_ts=from_ts or None)
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            results = dict(ex.map(work, todo.items()))
     for b in buyers:
         uid = b.get("userId")
         if uid not in results:
@@ -1079,16 +1087,45 @@ def save_cutoffs_bulk(updates):
         return dict(cutoffs)
 
 
-def payout_preview():
-    """คนที่ยังไม่ได้ตัดยอด แยก: พร้อมจ่าย / ยังไม่ครบ 15 วัน / ยังไม่เข้ากลุ่ม / อยู่ในชุดที่ยังไม่ตัดยอด"""
+_payouts_cache = {"t": 0, "v": None}
+
+
+def payouts_cached(ttl=30):
+    c = _payouts_cache
+    if c["v"] is not None and time.time() - c["t"] < ttl:
+        return list(c["v"])
+    v = _read_payouts()
+    c["t"], c["v"] = time.time(), v
+    return list(v)
+
+
+def _payout_changed():
+    _payouts_cache["v"] = None
+    _cache.pop(("payoutPreview",), None)
+
+
+def payout_preview(fresh=False):
+    """คนที่ยังไม่ได้ตัดยอด แยก: พร้อมจ่าย / ยังไม่ครบ 15 วัน / ยังไม่เข้ากลุ่ม / อยู่ในชุดที่ยังไม่ตัดยอด
+    fresh=False (หน้าดูยอด): ใช้ log ที่โหลดไว้แล้ว + จำผล 60 วิ = เร็ว · fresh=True (ตอนสร้างชุดจ่าย): ดึงยอดสดทีละคน"""
+    if not fresh:
+        hit = cache_get(("payoutPreview",), 60)
+        if hit is not None:
+            return hit
     buyers = [dict(b) for b in fetch_commission_data()]
     cutoffs = load_cutoffs()
     for b in buyers:
         b["cutoffDate"] = cutoffs.get(str(b.get("userId")))
         b["lastTsAll"] = b.get("lastTs") or 0
-    add_outstanding_commission(buyers, cutoffs)
+    entries = None
+    if not fresh:
+        try:
+            entries = fetch_all_history(strict=True)
+        except Exception as e:
+            print(f"[payout_preview logs] {e}")
+            entries = None
+    add_outstanding_commission(buyers, cutoffs, entries)
     try:
-        batches = _read_payouts()
+        batches = payouts_cached() if not fresh else _read_payouts()
     except Exception as e:
         print(f"[payout_preview batches] {e}")
         batches = []
@@ -1122,12 +1159,15 @@ def payout_preview():
         ready.append(base)
     for lst in (ready, waiting, notgroup, inbatch):
         lst.sort(key=lambda r: -(r.get("amount") or 0))
-    return {"ready": ready, "waiting": waiting, "notInGroup": notgroup, "inBatch": inbatch, "failed": failed}
+    out = {"ready": ready, "waiting": waiting, "notInGroup": notgroup, "inBatch": inbatch, "failed": failed}
+    if not fresh:
+        cache_set(("payoutPreview",), out)
+    return out
 
 
 def payout_create_batch(uids=None):
     """สร้างชุดจ่ายจากคนที่พร้อมจ่ายตอนนี้ (หรือเฉพาะ uids ที่ติ๊ก) · คืน batch"""
-    pv = payout_preview()
+    pv = payout_preview(fresh=True)  # ยอดสด กันตัดยอดทับของที่เพิ่งซื้อแต่ยังไม่ได้จ่าย
     rows = [r for r in pv["ready"] if (uids is None or r["uid"] in uids)]
     if not rows:
         raise ValueError("ไม่มีใครพร้อมรับโร")
@@ -1145,6 +1185,7 @@ def payout_create_batch(uids=None):
         batches = _read_payouts()
         batches.append(batch)
         _write_payouts(batches)
+    _payout_changed()
     return batch
 
 
@@ -1174,6 +1215,8 @@ def payout_settle(batch_id, uids=None):
         if all(r.get("settled") for r in bt["rows"]):
             bt["status"] = "settled"
         _write_payouts(batches)
+    _payout_changed()
+    _cache.pop(("commission",), None)
     return {"settled": done, "batch": bt}
 
 
@@ -1187,6 +1230,7 @@ def payout_cancel(batch_id):
             raise ValueError("ชุดนี้ตัดยอดไปแล้วบางคน ยกเลิกไม่ได้")
         bt["status"] = "cancelled"
         _write_payouts(batches)
+    _payout_changed()
     return bt
 
 
@@ -2820,6 +2864,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"message": f"invalid body: {e}"}); return
             try:
                 save_cutoff(uid, date_str)
+                _cache.pop(("payoutPreview",), None)  # (2026-12-16) หน้าจ่ายโรเห็นวันตัดยอดใหม่ทันที
                 self._json(200, {"ok": True})
             except Exception as e:
                 print(f"[save_cutoff {uid}] {e}")
@@ -3016,7 +3061,7 @@ class Handler(BaseHTTPRequestHandler):
                 if parsed.path == "/api/payout/preview":
                     self._json(200, payout_preview())
                 elif parsed.path == "/api/payout/batches":
-                    self._json(200, {"batches": list(reversed(_read_payouts()))})
+                    self._json(200, {"batches": list(reversed(payouts_cached()))})
                 else:
                     bid = (p.get("id") or [""])[0]
                     bt = next((b for b in _read_payouts() if b.get("id") == bid), None)
@@ -3099,7 +3144,13 @@ class Handler(BaseHTTPRequestHandler):
                 for b in buyers:
                     b["cutoffDate"] = cutoffs.get(str(b.get("userId")))
                     b["lastTsAll"]  = max(last_all.get(str(b.get("userId")), 0), b.get("lastTs") or 0)
-                add_outstanding_commission(buyers, cutoffs)
+                # (2026-12-16) ใช้ log ที่โหลดไว้แล้ว (จำไว้ 5 นาที) แทนดึงทีละคน = หน้าโหลดเร็วขึ้น · ดึงไม่ได้ค่อยถอยไปแบบเดิม
+                try:
+                    _ents = fetch_all_history(strict=True)
+                except Exception as _e:
+                    print(f"[commission outstanding logs] {_e}")
+                    _ents = None
+                add_outstanding_commission(buyers, cutoffs, _ents)
                 self._json(200, {"buyers": buyers, "ranged": bool(from_ts or to_ts)})
             except Exception as e:
                 print(f"[commission error] {e}")

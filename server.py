@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, json, time, threading, hmac, datetime
+import os, json, time, threading, hmac, datetime, math
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import urllib.request, urllib.parse, urllib.error
 from concurrent.futures import ThreadPoolExecutor
@@ -1011,6 +1011,190 @@ SHEET_NAME_OVERRIDES = {
 SHEET_USERNAME_OVERRIDES = {9675242101: "bovi_na"}
 
 
+def payout_csv_rows():
+    """(2026-12-16) ไฟล์ .csv สำหรับปุ่ม Upload .csv ในหน้า Payouts ของกลุ่ม (Creator Hub)
+    คอลัมน์ userId,payoutInRobux · เฉพาะคนที่ยังไม่ได้ตัดยอด + อยู่กลุ่มแล้ว + ครบ 15 วัน (หรืออยู่มาก่อนเปิดระบบจดวัน = ไม่รู้วันที่)
+    ยอด = ค้างจ่ายลูกค้า 25% ปัดลงเป็นจำนวนเต็ม (โรเป็นทศนิยมไม่ได้) · ไม่จ่ายเอง แค่สร้างไฟล์"""
+    buyers = [dict(b) for b in fetch_commission_data()]
+    cutoffs = load_cutoffs()
+    for b in buyers:
+        b["cutoffDate"] = cutoffs.get(str(b.get("userId")))
+        b["lastTsAll"] = b.get("lastTs") or 0
+    add_outstanding_commission(buyers, cutoffs)
+    now = time.time()
+    rows, skipped = [], {"notInGroup": 0, "under15": 0, "failed": 0}
+    for b in buyers:
+        uid = b.get("userId")
+        if uid == OWNER_ID:
+            continue
+        pay = b.get("outstandingPay")
+        if pay is None:
+            skipped["failed"] += 1
+            continue
+        amt = int(math.floor(pay or 0))
+        if amt <= 0:
+            continue
+        if b.get("inGroup") is not True:
+            skipped["notInGroup"] += 1
+            continue
+        at = b.get("groupJoinAt") or 0
+        if at and now - at < GROUP_WAIT_DAYS * 86400:
+            skipped["under15"] += 1
+            continue
+        rows.append((uid, amt))
+    rows.sort(key=lambda r: -r[1])
+    return rows, skipped
+
+
+# ==================== (2026-12-16) หน้า "จ่ายโร" (/payout/<token>) ====================
+# ชุดจ่าย = รายชื่อ+ยอดที่ดาวน์โหลดเป็น .csv ไปอัปโหลดในหน้า Payouts ของกลุ่ม · เก็บประวัติใน gist ไฟล์ payouts.json
+# ตัดยอด = ตั้งวันตัดยอดของคนในชุดเป็น "เวลาที่สร้างชุด" (ซื้อหลังจากนั้นยกไปรอบหน้า) · ไม่ถอยวันตัดยอดที่ใหม่กว่า
+PAYOUTS_FILE = "payouts.json"
+PAYOUTS_KEEP = 200
+_payout_lock = threading.Lock()
+TZ_TH = datetime.timezone(datetime.timedelta(hours=7))
+
+
+def _read_payouts():
+    f = (_gist_request("GET").get("files") or {}).get(PAYOUTS_FILE)
+    content = (f or {}).get("content", "").strip()
+    data = json.loads(content) if content else []
+    return data if isinstance(data, list) else []
+
+
+def _write_payouts(batches):
+    content = json.dumps(batches[-PAYOUTS_KEEP:], ensure_ascii=False)
+    _gist_request("PATCH", {"files": {PAYOUTS_FILE: {"content": content}}})
+
+
+def save_cutoffs_bulk(updates):
+    """{uid: date_str} เขียนรวดเดียว (อ่านค่าล่าสุดก่อนเสมอ) · คืน dict หลังเขียน"""
+    global _cutoff_cache
+    with _cutoff_lock:
+        cutoffs = _read_cutoffs()
+        for uid, d in updates.items():
+            cutoffs[str(uid)] = d
+        _write_cutoffs(cutoffs)
+        _cutoff_cache = cutoffs
+        return dict(cutoffs)
+
+
+def payout_preview():
+    """คนที่ยังไม่ได้ตัดยอด แยก: พร้อมจ่าย / ยังไม่ครบ 15 วัน / ยังไม่เข้ากลุ่ม / อยู่ในชุดที่ยังไม่ตัดยอด"""
+    buyers = [dict(b) for b in fetch_commission_data()]
+    cutoffs = load_cutoffs()
+    for b in buyers:
+        b["cutoffDate"] = cutoffs.get(str(b.get("userId")))
+        b["lastTsAll"] = b.get("lastTs") or 0
+    add_outstanding_commission(buyers, cutoffs)
+    try:
+        batches = _read_payouts()
+    except Exception as e:
+        print(f"[payout_preview batches] {e}")
+        batches = []
+    pending_uids = {r["uid"] for bt in batches if bt.get("status") == "pending"
+                    for r in bt.get("rows", []) if not r.get("settled")}
+    now = time.time()
+    ready, waiting, notgroup, inbatch, failed = [], [], [], [], []
+    for b in buyers:
+        uid = b.get("userId")
+        if uid == OWNER_ID:
+            continue
+        pay = b.get("outstandingPay")
+        name = b.get("displayName") or b.get("username") or str(uid)
+        base = {"uid": uid, "name": name, "username": b.get("username") or "",
+                "avatar": b.get("avatar") or "", "exact": pay}
+        if pay is None:
+            failed.append(base); continue
+        amt = int(math.floor(pay or 0))
+        if amt <= 0:
+            continue
+        base["amount"] = amt
+        if uid in pending_uids:
+            inbatch.append(base); continue
+        if b.get("inGroup") is not True:
+            notgroup.append(base); continue
+        at = b.get("groupJoinAt") or 0
+        if at and now - at < GROUP_WAIT_DAYS * 86400:
+            base["daysLeft"] = int(math.ceil((at + GROUP_WAIT_DAYS * 86400 - now) / 86400))
+            waiting.append(base); continue
+        base["joinKnown"] = bool(at)
+        ready.append(base)
+    for lst in (ready, waiting, notgroup, inbatch):
+        lst.sort(key=lambda r: -(r.get("amount") or 0))
+    return {"ready": ready, "waiting": waiting, "notInGroup": notgroup, "inBatch": inbatch, "failed": failed}
+
+
+def payout_create_batch(uids=None):
+    """สร้างชุดจ่ายจากคนที่พร้อมจ่ายตอนนี้ (หรือเฉพาะ uids ที่ติ๊ก) · คืน batch"""
+    pv = payout_preview()
+    rows = [r for r in pv["ready"] if (uids is None or r["uid"] in uids)]
+    if not rows:
+        raise ValueError("ไม่มีใครพร้อมรับโร")
+    now = datetime.datetime.now(TZ_TH)
+    batch = {
+        "id": now.strftime("%Y%m%d-%H%M%S"),
+        "created": int(now.timestamp()),
+        "cutoff": now.strftime("%Y-%m-%dT%H:%M:%S"),
+        "status": "pending",
+        "rows": [{"uid": r["uid"], "name": r["name"], "username": r["username"], "amount": r["amount"],
+                  "exact": r["exact"], "settled": False} for r in rows],
+    }
+    batch["total"] = sum(r["amount"] for r in batch["rows"])
+    with _payout_lock:
+        batches = _read_payouts()
+        batches.append(batch)
+        _write_payouts(batches)
+    return batch
+
+
+def payout_settle(batch_id, uids=None):
+    """จ่ายแล้ว → ตัดยอดคนในชุด (ทั้งชุด หรือเฉพาะ uids) เป็นเวลาที่สร้างชุด"""
+    with _payout_lock:
+        batches = _read_payouts()
+        bt = next((b for b in batches if b.get("id") == batch_id), None)
+        if not bt:
+            raise ValueError("ไม่เจอชุดนี้")
+        if bt.get("status") == "cancelled":
+            raise ValueError("ชุดนี้ยกเลิกไปแล้ว")
+        cur = load_cutoffs()
+        new_ts = cutoff_from_ts(bt["cutoff"])
+        updates, done = {}, 0
+        for r in bt["rows"]:
+            if r.get("settled") or (uids is not None and r["uid"] not in uids):
+                continue
+            old = cur.get(str(r["uid"]))
+            if not old or cutoff_from_ts(old) < new_ts:  # ไม่ถอยวันตัดยอดที่ใหม่กว่า
+                updates[r["uid"]] = bt["cutoff"]
+            r["settled"] = True
+            r["settledAt"] = int(time.time())
+            done += 1
+        if updates:
+            save_cutoffs_bulk(updates)
+        if all(r.get("settled") for r in bt["rows"]):
+            bt["status"] = "settled"
+        _write_payouts(batches)
+    return {"settled": done, "batch": bt}
+
+
+def payout_cancel(batch_id):
+    with _payout_lock:
+        batches = _read_payouts()
+        bt = next((b for b in batches if b.get("id") == batch_id), None)
+        if not bt:
+            raise ValueError("ไม่เจอชุดนี้")
+        if any(r.get("settled") for r in bt["rows"]):
+            raise ValueError("ชุดนี้ตัดยอดไปแล้วบางคน ยกเลิกไม่ได้")
+        bt["status"] = "cancelled"
+        _write_payouts(batches)
+    return bt
+
+
+def payout_csv_bytes(bt):
+    rows = [r for r in bt["rows"] if not r.get("settled")] or bt["rows"]
+    return ("userId,payoutInRobux\n" + "".join(f"{r['uid']},{r['amount']}\n" for r in rows)).encode("utf-8")
+
+
 def commission_sheet_rows():
     """แถวสำหรับไฟล์ดาวน์โหลด: [ชื่อ, username, userId, วันตัดยอด, วันซื้อล่าสุด (เวลาไทย), ค้างจ่าย] เรียงตามวันตัดยอด แล้ววันซื้อล่าสุด ใหม่ → เก่า"""
     tz = datetime.timezone(datetime.timedelta(hours=7))
@@ -1595,6 +1779,153 @@ window.addEventListener('DOMContentLoaded',loadAll)
 </html>"""
 
 # ── หน้า "ค่าคอมมิชชั่น" แบบแยก URL ลับ (เหมือน /all/ ใครมีลิงก์ก็ดูได้ ไม่ต้อง login) ──
+PAYOUT_HTML = r"""<!DOCTYPE html>
+<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>จ่ายโรค่าคอม</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#f0f2f7;color:#1a1a2e;font-family:'Segoe UI',sans-serif;padding:24px 14px}
+.wrap{max-width:1100px;margin:0 auto}
+h1{font-size:22px;font-weight:800}
+.sub{color:#888;font-size:12px;margin:4px 0 18px}
+a.back{float:right;padding:8px 14px;background:#fff;border:1.5px solid #e4e6ef;border-radius:9px;color:#4f8ef7;font-size:13px;font-weight:700;text-decoration:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:16px}
+.card{background:#fff;border-radius:14px;padding:14px 16px;border:2px solid transparent}
+.card .v{font-size:24px;font-weight:800}.card .l{font-size:12px;color:#777;margin-top:2px}
+.card.g{border-color:#9fe0bd}.card.g .v{color:#1e9e5a}
+.card.o{border-color:#f6d2a2}.card.o .v{color:#c77700}
+.card.r{border-color:#f3c0cf}.card.r .v{color:#e0457b}
+.card.b .v{color:#4f8ef7}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.step{flex:1;min-width:220px;background:#fff;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.5}
+.step b{display:inline-block;width:22px;height:22px;border-radius:50%;background:#4f8ef7;color:#fff;text-align:center;line-height:22px;margin-right:6px;font-size:12px}
+.box{background:#fff;border-radius:14px;padding:16px;margin-bottom:16px}
+.box h2{font-size:16px;margin-bottom:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;color:#888;font-weight:600;font-size:12px;padding:6px 8px;border-bottom:1px solid #eee}
+td{padding:8px;border-bottom:1px solid #f3f3f6;vertical-align:middle}
+td.num{font-weight:700;white-space:nowrap}
+.who{display:flex;align-items:center;gap:8px}.who img{width:30px;height:30px;border-radius:50%;background:#eee}
+.who small{display:block;color:#999;font-size:11px}
+.btn{padding:10px 18px;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;background:#4f8ef7;color:#fff}
+.btn:disabled{background:#c9cbd4;cursor:default}
+.btn.green{background:#22b56b}.btn.ghost{background:#fff;color:#555;border:1.5px solid #e4e6ef}.btn.red{background:#fff;color:#e0457b;border:1.5px solid #f3c0cf}
+.btn.sm{padding:6px 10px;font-size:12px;border-radius:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.chip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700}
+.chip.p{background:#fff4e0;color:#c77700}.chip.s{background:#e3f6ec;color:#1e9e5a}.chip.c{background:#f1f1f4;color:#888}
+.status{font-size:13px;color:#888;min-height:18px;margin-bottom:10px}.status.err{color:#ef4444}.status.ok{color:#1e9e5a}
+.batch{border:1.5px solid #eceef4;border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.bhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.bhead .t{font-weight:700}.bhead .m{color:#777;font-size:12px}
+details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
+.muted{color:#999;font-size:12px}
+.empty{color:#999;font-size:13px;padding:10px 0}
+</style></head><body><div class="wrap">
+<a class="back" href="#" id="backLink">← หน้าค่าคอม</a>
+<h1>💸 จ่ายโรค่าคอม</h1>
+<div class="sub">สร้างไฟล์ → อัปโหลดในหน้า Payouts ของกลุ่ม → กลับมากด "จ่ายแล้ว ตัดยอด" · เว็บไม่ส่งโรเอง</div>
+<div class="status" id="status">กำลังโหลด...</div>
+<div class="cards" id="cards"></div>
+<div class="steps">
+  <div class="step"><b>1</b>ติ๊กคนที่จะจ่าย แล้วกด <u>สร้างไฟล์จ่ายโร</u> จะได้ไฟล์ .csv</div>
+  <div class="step"><b>2</b>ไปที่ <a href="https://create.roblox.com/dashboard/group/payouts" target="_blank" rel="noopener">Creator Hub → Payouts</a> → Send Robux → <u>Upload .csv</u> → ตรวจแล้วยืนยัน</div>
+  <div class="step"><b>3</b>ส่งสำเร็จแล้ว กลับมาที่ <u>ประวัติ</u> ด้านล่าง กด <u>✓ จ่ายแล้ว ตัดยอด</u></div>
+</div>
+<div class="box"><h2>✅ พร้อมจ่าย <span class="muted">(ยังไม่ได้ตัดยอด · อยู่กลุ่มครบ 15 วัน · ยอดปัดเศษลง)</span></h2>
+  <div id="ready"></div>
+  <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>
+</div>
+<div class="box"><h2>📜 ประวัติการจ่าย</h2><div id="history"></div></div>
+<div class="box"><h2>⏳ ยังจ่ายไม่ได้</h2><div id="waiting"></div></div>
+</div>
+<script>
+const TOKEN='__VIEW_TOKEN__'
+document.getElementById('backLink').href='/commission/'+encodeURIComponent(TOKEN)
+const q=(p)=>p+(p.includes('?')?'&':'?')+'token='+encodeURIComponent(TOKEN)
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const R=n=>'R$ '+Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2})
+let PV=null,BATCHES=[],SEL=new Set()
+function setStatus(t,c){const s=document.getElementById('status');s.className='status '+(c||'');s.textContent=t}
+async function api(path,opt){const r=await fetch(q(path),opt);if(!r.ok){let m=r.status;try{m=(await r.json()).message||m}catch(_){};throw new Error(m)}return r}
+function who(r){return `<div class="who"><img src="${esc(r.avatar||'')}" alt="" onerror="this.style.visibility='hidden'"><div>${esc(r.name)}<small>${r.username?'@'+esc(r.username)+' · ':''}ID ${r.uid}</small></div></div>`}
+function fmtTs(t){const d=new Date(t*1000),p=n=>String(n).padStart(2,'0');return p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear()+' '+p(d.getHours())+':'+p(d.getMinutes())}
+const sum=(a,k)=>a.reduce((s,r)=>s+(r[k]||0),0)
+
+function renderCards(){
+  const pending=BATCHES.filter(b=>b.status==='pending')
+  const paid=BATCHES.flatMap(b=>b.rows.filter(r=>r.settled))
+  const pendRows=pending.flatMap(b=>b.rows.filter(r=>!r.settled))
+  const waitAll=[...PV.waiting,...PV.notInGroup]
+  document.getElementById('cards').innerHTML=
+   `<div class="card g"><div class="v">${R(sum(PV.ready,'amount'))}</div><div class="l">พร้อมจ่ายตอนนี้ · ${PV.ready.length} คน</div></div>`+
+   `<div class="card o"><div class="v">${R(sum(pendRows,'amount'))}</div><div class="l">สร้างไฟล์แล้ว รอกดตัดยอด · ${pendRows.length} คน</div></div>`+
+   `<div class="card r"><div class="v">${R(sum(waitAll,'amount'))}</div><div class="l">ยังจ่ายไม่ได้ (รอ 15 วัน / ยังไม่เข้ากลุ่ม) · ${waitAll.length} คน</div></div>`+
+   `<div class="card b"><div class="v">${R(sum(paid,'amount'))}</div><div class="l">จ่ายแล้วทั้งหมด (จากหน้านี้) · ${paid.length} รายการ</div></div>`
+}
+function renderReady(){
+  const el=document.getElementById('ready')
+  if(!PV.ready.length){el.innerHTML='<div class="empty">ตอนนี้ยังไม่มีใครพร้อมรับโร</div>';updSel();return}
+  el.innerHTML=`<table><tr><th style="width:30px"><input type="checkbox" id="all" checked onchange="toggleAll(this.checked)"></th><th>ผู้เล่น</th><th>ยอดค้างจริง</th><th>จ่าย (ปัดลง)</th><th></th></tr>`+
+   PV.ready.map(r=>`<tr><td><input type="checkbox" class="sel" data-uid="${r.uid}" ${SEL.has(r.uid)?'checked':''} onchange="tick(${r.uid},this.checked)"></td><td>${who(r)}</td><td>${R(r.exact)}</td><td class="num">${R(r.amount)}</td><td>${r.joinKnown?'':'<span class="muted" title="อยู่กลุ่มมาก่อนเปิดระบบจดวันเข้ากลุ่ม">ไม่รู้วันเข้ากลุ่ม</span>'}</td></tr>`).join('')+'</table>'
+  updSel()
+}
+function tick(uid,on){on?SEL.add(uid):SEL.delete(uid);updSel()}
+function toggleAll(on){SEL=new Set(on?PV.ready.map(r=>r.uid):[]);document.querySelectorAll('.sel').forEach(c=>c.checked=on);updSel()}
+function updSel(){const rs=PV.ready.filter(r=>SEL.has(r.uid));document.getElementById('selInfo').textContent=rs.length?('เลือก '+rs.length+' คน · รวม '+R(sum(rs,'amount'))):'';document.getElementById('createBtn').disabled=!rs.length}
+function renderWaiting(){
+  const rows=[...PV.waiting.map(r=>({...r,why:'⏳ อีก '+r.daysLeft+' วันครบ 15 วัน'})),...PV.notInGroup.map(r=>({...r,why:'👥 ยังไม่เข้ากลุ่ม'})),...PV.failed.map(r=>({...r,why:'⚠️ โหลดยอดไม่ได้'}))]
+  const el=document.getElementById('waiting')
+  el.innerHTML=rows.length?`<table><tr><th>ผู้เล่น</th><th>ยอดค้าง (ปัดลง)</th><th>สาเหตุ</th></tr>`+rows.map(r=>`<tr><td>${who(r)}</td><td class="num">${r.amount!=null?R(r.amount):'-'}</td><td>${r.why}</td></tr>`).join('')+'</table><div class="muted" style="margin-top:8px">ยอดของคนกลุ่มนี้ค้างไว้ก่อน ครบเงื่อนไขแล้วจะย้ายขึ้นไปอยู่ "พร้อมจ่าย" เอง</div>':'<div class="empty">ไม่มี</div>'
+}
+function renderHistory(){
+  const el=document.getElementById('history')
+  if(!BATCHES.length){el.innerHTML='<div class="empty">ยังไม่เคยสร้างไฟล์จ่ายโร</div>';return}
+  el.innerHTML=BATCHES.map(b=>{
+    const left=b.rows.filter(r=>!r.settled)
+    const chip=b.status==='settled'?'<span class="chip s">✓ ตัดยอดแล้ว</span>':b.status==='cancelled'?'<span class="chip c">ยกเลิก</span>':'<span class="chip p">⏳ รอจ่าย / รอตัดยอด</span>'
+    const acts=b.status==='pending'?`<button class="btn sm ghost" onclick="dl('${b.id}')">⬇️ ไฟล์ .csv</button><button class="btn sm green" onclick="settle('${b.id}')">✓ จ่ายแล้ว ตัดยอด (${left.length} คน)</button>${b.rows.some(r=>r.settled)?'':`<button class="btn sm red" onclick="cancelB('${b.id}')">ยกเลิก</button>`}`:''
+    return `<div class="batch"><div class="bhead"><div><div class="t">${fmtTs(b.created)} · ${b.rows.length} คน · ${R(b.total)}</div><div class="m">${chip} · ตัดยอดถึงเวลาที่สร้างไฟล์ (ซื้อหลังจากนั้นยกไปรอบหน้า)</div></div><div class="row" style="margin:0">${acts}</div></div>
+      <details><summary>ดูรายชื่อ</summary><table style="margin-top:6px"><tr><th>ผู้เล่น</th><th>จ่าย</th><th>สถานะ</th></tr>${b.rows.map(r=>`<tr><td>${esc(r.name)} <span class="muted">ID ${r.uid}</span></td><td class="num">${R(r.amount)}</td><td>${r.settled?'<span class="chip s">✓ ตัดยอดแล้ว</span>':(b.status==='pending'?`<button class="btn sm ghost" onclick="settle('${b.id}',[${r.uid}])">✓ ตัดยอดคนนี้</button>`:'-')}</td></tr>`).join('')}</table></details></div>`}).join('')
+}
+async function load(){
+  try{
+    setStatus('กำลังโหลด...')
+    const [a,b]=await Promise.all([api('/api/payout/preview').then(r=>r.json()),api('/api/payout/batches').then(r=>r.json())])
+    PV=a;BATCHES=b.batches||[];SEL=new Set(PV.ready.map(r=>r.uid))
+    renderCards();renderReady();renderHistory();renderWaiting();setStatus('อัปเดตล่าสุด '+new Date().toLocaleTimeString())
+  }catch(e){setStatus('โหลดไม่สำเร็จ: '+e.message,'err')}
+}
+async function dl(id){
+  try{const r=await api('/api/payout/csv?id='+encodeURIComponent(id));const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='payout_'+id+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+  catch(e){setStatus('ดาวน์โหลดไม่สำเร็จ: '+e.message,'err')}
+}
+async function createBatch(){
+  const uids=[...SEL];if(!uids.length)return
+  const btn=document.getElementById('createBtn');btn.disabled=true
+  try{
+    const r=await api('/api/payout/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uids})})
+    const b=(await r.json()).batch
+    await dl(b.id)
+    await load()
+    setStatus('สร้างไฟล์แล้ว '+b.rows.length+' คน รวม '+R(b.total)+' · ไปอัปโหลดใน Payouts แล้วกลับมากด "จ่ายแล้ว ตัดยอด"','ok')
+  }catch(e){setStatus('สร้างไฟล์ไม่สำเร็จ: '+e.message,'err');btn.disabled=false}
+}
+async function settle(id,uids){
+  const b=BATCHES.find(x=>x.id===id);const n=uids?uids.length:b.rows.filter(r=>!r.settled).length
+  if(!confirm('ยืนยันว่าส่งโรให้ '+n+' คนนี้สำเร็จแล้ว และจะตัดยอด?'))return
+  try{const r=await api('/api/payout/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,uids})});const j=await r.json();await load();setStatus('ตัดยอดแล้ว '+j.settled+' คน','ok')}
+  catch(e){setStatus('ตัดยอดไม่สำเร็จ: '+e.message,'err')}
+}
+async function cancelB(id){
+  if(!confirm('ยกเลิกไฟล์ชุดนี้? (ใช้เมื่อยังไม่ได้ส่งโร) คนในชุดจะกลับไปอยู่ "พร้อมจ่าย"'))return
+  try{await api('/api/payout/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});await load();setStatus('ยกเลิกแล้ว','ok')}
+  catch(e){setStatus('ยกเลิกไม่สำเร็จ: '+e.message,'err')}
+}
+load()
+</script></body></html>"""
+
+
 COMMISSION_HTML = """<!DOCTYPE html>
 <html lang="th">
 <head>
@@ -1723,7 +2054,7 @@ input[type=text]::placeholder{color:#bbb}
     </div>
     <div class="date-row" style="margin-top:10px">
       <div class="fg" style="flex:1;min-width:200px"><label>ค้นหาชื่อ / User ID</label><input type="text" id="nameSearch" placeholder="พิมพ์ชื่อหรือ User ID..." oninput="filterListByName()"></div>
-      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button></div>
+      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button> <a class="qbtn" id="payoutLink" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#e9fbf1;border-color:#9fe0bd;color:#1e9e5a">💸 หน้าจ่ายโร</a></div>
     </div>
     <div class="qrow" id="stFilterRow" style="margin-top:10px">
       <button class="qbtn active" data-st="all" onclick="setStFilter('all')">ทั้งหมด</button>
@@ -1938,6 +2269,34 @@ async function downloadSheet(){
     setTimeout(()=>URL.revokeObjectURL(a.href),5000)
   }catch(e){
     const s=document.getElementById('status');s.className='status err';s.textContent='ดาวน์โหลดไม่สำเร็จ: '+e.message
+  }finally{btn.disabled=false;btn.textContent=label}
+}
+
+// (2026-12-16) ไฟล์ .csv สำหรับ Upload .csv ในหน้า Payouts ของกลุ่ม (เว็บไม่จ่ายเอง)
+async function downloadPayout(){
+  const btn=document.getElementById('payoutBtn')
+  const label=btn.textContent
+  const s=document.getElementById('status')
+  btn.disabled=true;btn.textContent='กำลังสร้างไฟล์...'
+  try{
+    const res=await fetch('/api/payout-csv?token='+encodeURIComponent(TOKEN))
+    if(!res.ok){let m=res.status;try{m=(await res.json()).message||m}catch(_){};throw new Error(m)}
+    const n=+res.headers.get('X-Payout-Count')||0,tot=+res.headers.get('X-Payout-Total')||0
+    const u15=+res.headers.get('X-Skip-Under15')||0,ng=+res.headers.get('X-Skip-NotInGroup')||0,fl=+res.headers.get('X-Skip-Failed')||0
+    let msg='💸 ไฟล์จ่ายโร: '+n+' คน รวม R$ '+tot.toLocaleString()+' (ปัดเศษลงแล้ว)'
+    const sk=[];if(u15)sk.push(u15+' คนยังอยู่กลุ่มไม่ครบ 15 วัน');if(ng)sk.push(ng+' คนยังไม่เข้ากลุ่ม');if(fl)sk.push(fl+' คนโหลดยอดไม่ได้')
+    if(sk.length)msg+=' · ข้าม: '+sk.join(', ')
+    if(!n){s.className='status err';s.textContent=msg+' — ไม่มีใครพร้อมรับโร เลยไม่ได้สร้างไฟล์';return}
+    const blob=await res.blob()
+    const d=new Date(),pad=x=>String(x).padStart(2,'0')
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(blob)
+    a.download='payout_'+d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'.csv'
+    document.body.appendChild(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+    s.className='status';s.textContent=msg+' · จ่ายเสร็จแล้วอย่าลืมกดตัดยอดคนที่จ่าย'
+  }catch(e){
+    s.className='status err';s.textContent='สร้างไฟล์ไม่สำเร็จ: '+e.message
   }finally{btn.disabled=false;btn.textContent=label}
 }
 
@@ -2426,6 +2785,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, fetch_item_details(items))
             except Exception as e:
                 self._json(500, {"message": str(e)})
+        elif parsed.path in ("/api/payout/create", "/api/payout/settle", "/api/payout/cancel"):
+            p = urllib.parse.parse_qs(parsed.query)
+            if not (self._check_auth() or self._check_view() or token_ok((p.get("token") or [""])[0])):
+                self._json(401, {"message": "Unauthorized"}); return
+            body = self._body()
+            uids = body.get("uids")
+            uids = {int(u) for u in uids if str(u).isdigit()} if isinstance(uids, list) else None
+            try:
+                if parsed.path == "/api/payout/create":
+                    self._json(200, {"batch": payout_create_batch(uids)})
+                elif parsed.path == "/api/payout/settle":
+                    self._json(200, payout_settle(str(body.get("id") or ""), uids))
+                else:
+                    self._json(200, {"batch": payout_cancel(str(body.get("id") or ""))})
+            except ValueError as e:
+                self._json(400, {"message": str(e)})
+            except Exception as e:
+                print(f"[payout post] {e}")
+                self._json(500, {"message": str(e)})
         elif parsed.path == "/api/cutoff":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]
@@ -2622,6 +3000,39 @@ class Handler(BaseHTTPRequestHandler):
             ids = [int(x) for x in raw.split(",") if x.strip().isdigit()][:100]
             self._json(200, {str(k): v for k, v in fetch_avatars(ids).items()})
             return
+        if parsed.path.startswith("/payout/") and token_ok(parsed.path[len("/payout/"):]):
+            b = PAYOUT_HTML.replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html;charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if parsed.path in ("/api/payout/preview", "/api/payout/batches", "/api/payout/csv"):
+            p = urllib.parse.parse_qs(parsed.query)
+            if not (self._check_auth() or self._check_view() or token_ok((p.get("token") or [""])[0])):
+                self._json(401, {"message": "Unauthorized"}); return
+            try:
+                if parsed.path == "/api/payout/preview":
+                    self._json(200, payout_preview())
+                elif parsed.path == "/api/payout/batches":
+                    self._json(200, {"batches": list(reversed(_read_payouts()))})
+                else:
+                    bid = (p.get("id") or [""])[0]
+                    bt = next((b for b in _read_payouts() if b.get("id") == bid), None)
+                    if not bt:
+                        self._json(404, {"message": "ไม่เจอชุดนี้"}); return
+                    body = payout_csv_bytes(bt)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition", f"attachment; filename=\"payout_{bid}.csv\"")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+            except Exception as e:
+                print(f"[payout get] {e}")
+                self._json(500, {"message": str(e)})
+            return
         if parsed.path.startswith("/commission/") and token_ok(parsed.path[len("/commission/"):]):
             b = (COMMISSION_HTML.replace("__VIEW_TOKEN__", VIEW_TOKEN)
                  .replace("__COMMISSION_RATE__", repr(COMMISSION_RATE))
@@ -2711,6 +3122,29 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+        elif parsed.path == "/api/payout-csv":
+            p     = urllib.parse.parse_qs(parsed.query)
+            token = (p.get("token") or [""])[0]
+            if not (self._check_auth() or self._check_view() or token_ok(token)):
+                self._json(401, {"message": "Unauthorized"}); return
+            try:
+                rows, skipped = payout_csv_rows()
+            except Exception as e:
+                print(f"[payout-csv error] {e}")
+                self._json(500, {"message": str(e)}); return
+            body = ("userId,payoutInRobux\n" + "".join(f"{u},{a}\n" for u, a in rows)).encode("utf-8")
+            today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7))).strftime("%Y-%m-%d")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", f"attachment; filename=\"payout_{today}.csv\"")
+            self.send_header("X-Payout-Count", str(len(rows)))
+            self.send_header("X-Payout-Total", str(sum(a for _, a in rows)))
+            self.send_header("X-Skip-Under15", str(skipped["under15"]))
+            self.send_header("X-Skip-NotInGroup", str(skipped["notInGroup"]))
+            self.send_header("X-Skip-Failed", str(skipped["failed"]))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif parsed.path == "/api/commission-detail":
             p     = urllib.parse.parse_qs(parsed.query)
             token = (p.get("token") or [""])[0]

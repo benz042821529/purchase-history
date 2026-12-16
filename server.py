@@ -2334,6 +2334,10 @@ input[type=text]::placeholder{color:#bbb}
 .qbtn{padding:8px 14px;background:#f7f8fc;border:1.5px solid #e4e6ef;border-radius:9px;color:#888;font-size:12px;cursor:pointer;font-weight:600}
 .qbtn:hover{border-color:#4f8ef7;color:#4f8ef7}
 .qbtn.active{background:#4f8ef7;color:#fff;border-color:#4f8ef7}
+.searchBtn{padding:8px 16px;background:#4f8ef7;border:1.5px solid #4f8ef7;border-radius:9px;color:#fff;font-size:12px;cursor:pointer;font-weight:700;margin-left:6px}
+.searchBtn:hover{background:#3a7de8}
+.searchBtn.dirty{box-shadow:0 0 0 3px rgba(79,142,247,.35);animation:sbPulse 1.2s ease-in-out infinite}
+@keyframes sbPulse{50%{box-shadow:0 0 0 6px rgba(79,142,247,.15)}}
 .cutoffInput{width:190px;min-width:190px;padding:6px 4px;font-size:12px}
 .cutoffWrap{display:flex;align-items:center;gap:6px}
 #listTbl tr.groupRow{background:transparent;box-shadow:none}
@@ -2361,13 +2365,14 @@ input[type=text]::placeholder{color:#bbb}
 <div id="listView">
   <div class="card">
     <div class="date-row">
-      <div class="fg"><label>จากวันที่</label><input type="date" id="listFromDate" onchange="loadList()"></div>
-      <div class="fg"><label>ถึงวันที่</label><input type="date" id="listToDate" onchange="loadList()"></div>
+      <div class="fg"><label>จากวันที่</label><input type="date" id="listFromDate" onchange="listDirty()"></div>
+      <div class="fg"><label>ถึงวันที่</label><input type="date" id="listToDate" onchange="listDirty()"></div>
       <div class="qrow">
         <button class="qbtn" onclick="listQuickFilter(1)">วันนี้</button>
         <button class="qbtn" onclick="listQuickFilter(7)">7 วัน</button>
         <button class="qbtn" onclick="listQuickFilter(30)">30 วัน</button>
         <button class="qbtn active" onclick="listQuickFilter(0)">ทั้งหมด</button>
+        <button class="searchBtn" id="listSearchBtn" onclick="listSearch()">🔍 ค้นหา</button>
       </div>
     </div>
     <div class="date-row" style="margin-top:10px">
@@ -2558,8 +2563,12 @@ async function saveCutoff(uid,date,el){
   el.disabled=false
 }
 
+// (2026-12-17) เลือกวันที่/ปุ่มช่วงเวลา = ตั้งค่าอย่างเดียว · กด "ค้นหา" ค่อยโหลด (เดิมเปลี่ยนนิดเดียวก็โหลดใหม่ทั้งหน้า ซ้อนกันจน Roblox ตอบ 429)
+function listDirty(){const b=document.getElementById('listSearchBtn');if(b)b.classList.add('dirty')
+  document.querySelectorAll('#listView .date-row .qbtn').forEach(x=>x.classList.remove('active'))}
+function listSearch(){const b=document.getElementById('listSearchBtn');if(b)b.classList.remove('dirty');loadList()}
 function listQuickFilter(days){
-  document.querySelectorAll('#listView .qbtn').forEach(b=>b.classList.remove('active'))
+  document.querySelectorAll('#listView .date-row .qbtn').forEach(b=>b.classList.remove('active'))
   event.target.classList.add('active')
   if(!days){document.getElementById('listFromDate').value='';document.getElementById('listToDate').value=''}
   else{
@@ -2568,7 +2577,7 @@ function listQuickFilter(days){
     document.getElementById('listFromDate').value=toISO(Math.floor(from.getTime()/1000))
     document.getElementById('listToDate').value=toISO(Math.floor(now.getTime()/1000))
   }
-  loadList()
+  const b=document.getElementById('listSearchBtn');if(b)b.classList.add('dirty')
 }
 
 async function downloadSheet(){

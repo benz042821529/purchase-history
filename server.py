@@ -2346,6 +2346,32 @@ input[type=text]::placeholder{color:#bbb}
 @keyframes sbPulse{50%{box-shadow:0 0 0 6px rgba(79,142,247,.15)}}
 .cutoffInput{width:190px;min-width:190px;padding:6px 4px;font-size:12px}
 .cutoffWrap{display:flex;align-items:center;gap:6px}
+/* (2026-12-17) เจ้าของขอซ่อนคอลัมน์ที่ไม่ได้ใช้: ฐานค่าคอม / คนซื้อได้ 25% / เจ้าของแมพได้ 15% / จำนวนครั้ง (ทุกขนาดจอ · ข้อมูลยังอยู่ ลบบรรทัดนี้ = กลับมา) */
+#listTbl th.h-base,#listTbl th.h-buyer,#listTbl th.h-owner,#listTbl th.h-count,#listTbl td.base,#listTbl td.buyerpay,#listTbl td.ownerpay,#listTbl td.cnt{display:none!important}
+/* (2026-12-17) จอเล็ก/มือถือ: แถวตาราง → การ์ดทีละคน (เดิมช่องตัดยอดตรึงขวากว้าง ~310px บังชื่อ/ยอดเกือบทั้งจอ)
+   บน: รูป + ชื่อ + ป้าย · กลาง: ตัวเลข 3 ช่องต่อแถว (ค้างจ่ายเด่นสุด) · ล่าง: ตัดยอด เต็มความกว้าง */
+@media (max-width:900px){
+  .tbl-wrap{overflow-x:visible}
+  #listTbl,#listTbl tbody{display:block;width:100%}
+  #listTbl tr.colHead{display:none}
+  #listTbl tr.groupRow{display:block}
+  #listTbl tr.groupRow td{display:block}
+  #listTbl tr.clickable{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;padding:12px;margin:0 0 10px;border-radius:14px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+  #listTbl tr.clickable td{display:block;border:none;padding:0;position:static;box-shadow:none;background:transparent}
+  #listTbl tr.clickable td.rank{display:none}
+  #listTbl tr.clickable td:nth-child(2){flex:0 0 48px}
+  #listTbl tr.clickable td:nth-child(3){flex:1 1 calc(100% - 60px);min-width:0}
+  #listTbl tr.clickable td[data-label]{flex:1 1 calc(33.33% - 6px);min-width:92px;background:#f7f8fc;border-radius:10px;padding:7px 8px;font-size:13px;font-weight:700}
+  #listTbl tr.clickable td[data-label]::before{content:attr(data-label);display:block;font-size:10px;color:#999;font-weight:600;margin-bottom:2px}
+  #listTbl tr.clickable td.owedcell{background:#fff0f5}
+  #listTbl tr.clickable td.cutcell{flex:1 1 100%;background:#f0f6ff}
+  .cutoffWrap{flex-wrap:wrap;gap:6px}
+  .cutoffInput{flex:1 1 170px;width:auto;min-width:0;font-size:13px;padding:8px 6px}
+  .rowActs{flex-wrap:wrap}
+  .qbtn,.searchBtn{white-space:nowrap}
+  .searchBtn{margin-left:0}
+}
+
 #listTbl tr.groupRow{background:transparent;box-shadow:none}
 #listTbl tr.groupRow td{position:static;background:transparent;box-shadow:none;border:none;padding:14px 4px 4px;font-size:14px;font-weight:800}
 #listTbl tr.groupRow.pending td{color:#e67e22}
@@ -2528,15 +2554,15 @@ function rowHtml(b,i){
       <td class="rank">${i+1}</td>
       <td><img class="thumb" src="${b.avatar||BLANK_PX}" onerror="this.onerror=null;this.src=BLANK_PX"></td>
       <td><div class="name-cell">${name}${b.inGroup===true?'<span class="grp in" title="อยู่ในกลุ่ม TangsanSoulland แล้ว">เข้ากลุ่มแล้ว</span>'+grp15(b):(b.inGroup===false?'<span class="grp out" title="ยังไม่ได้เข้ากลุ่ม TangsanSoulland">ยังไม่เข้ากลุ่ม</span>':'')}</div><div class="uid-cell">User ID ${b.userId}${b.username&&b.username!==name?' · @'+b.username:''}</div><div class="rowActs"><button class="rbtn2 view" onclick="event.stopPropagation();openDetail(${b.userId},'${(name+'').replace(/'/g,"\\\\'")}')">🔎 ดูข้อมูล</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${(b.username||b.userId)+''}',this)" title="คัดลอก username ไปค้นหา/ตัดยอดในหน้าหลัก">📋 คัดลอก username</button><button class="rbtn2" onclick="event.stopPropagation();copyUid('${b.userId}',this)" title="คัดลอก User ID">🆔 คัดลอก ID</button><a class="rbtn2" href="https://www.roblox.com/users/${b.userId}/profile" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="เปิดโปรไฟล์ Roblox (แท็บใหม่)" style="text-decoration:none">👤 โปรไฟล์</a></div></td>
-      <td class="money">${fmtR(b.totalSpent)}</td>
-      <td class="base">${fmtR(b.commissionBase)}</td>
-      <td class="buyerpay">${fmtR(buyerPay)}</td>
-      <td class="ownerpay">${fmtR(b.ownerPay!=null?b.ownerPay:Math.round((pay-buyerPay)*100)/100)}</td>
-      <td>${b.outstandingPay==null?'-':(b.outstandingPay>0?'<span class="owed">'+fmtR(b.outstandingPay)+'</span>':fmtR(b.outstandingPay))}</td>
-      <td class="comm">${fmtR(pay)}</td>
-      <td style="color:#6b4fa3;font-weight:700">${b.purchaseCount||0}</td>
-      <td class="date-cell">${last}</td>
-      <td onclick="event.stopPropagation()"><div class="cutoffWrap"><input type="datetime-local" class="cutoffInput" value="${cutInputVal(b.cutoffDate)}" onchange="saveCutoff(${b.userId},this.value,this)" title="ตัดยอดถึงวัน+เวลานี้ · ซื้อหลังจากนี้นับเป็นยอดใหม่"><button class="rbtn2" style="white-space:nowrap" title="ตัดยอดถึงตอนนี้ (ซื้อหลังจากนี้นับเป็นยอดใหม่ของรอบถัดไป)" onclick="saveCutoff(${b.userId},nowTh(),this)">⏱ ตอนนี้</button><span class="settledMark" title="ตัดยอดถึงวันที่ซื้อล่าสุดแล้ว">${isSettled(b)?'✓':''}</span></div></td>
+      <td class="money" data-label="ยอดซื้อรวม">${fmtR(b.totalSpent)}</td>
+      <td class="base" data-label="ฐานค่าคอม">${fmtR(b.commissionBase)}</td>
+      <td class="buyerpay" data-label="คนซื้อได้ 25%">${fmtR(buyerPay)}</td>
+      <td class="ownerpay" data-label="เจ้าของแมพ 15%">${fmtR(b.ownerPay!=null?b.ownerPay:Math.round((pay-buyerPay)*100)/100)}</td>
+      <td class="owedcell" data-label="ค้างจ่าย 25%">${b.outstandingPay==null?'-':(b.outstandingPay>0?'<span class="owed">'+fmtR(b.outstandingPay)+'</span>':fmtR(b.outstandingPay))}</td>
+      <td class="comm" data-label="รวม 40%">${fmtR(pay)}</td>
+      <td class="cnt" data-label="จำนวนครั้ง" style="color:#6b4fa3;font-weight:700">${b.purchaseCount||0}</td>
+      <td class="date-cell" data-label="ซื้อล่าสุด">${last}</td>
+      <td class="cutcell" data-label="ตัดยอดล่าสุด" onclick="event.stopPropagation()"><div class="cutoffWrap"><input type="datetime-local" class="cutoffInput" value="${cutInputVal(b.cutoffDate)}" onchange="saveCutoff(${b.userId},this.value,this)" title="ตัดยอดถึงวัน+เวลานี้ · ซื้อหลังจากนี้นับเป็นยอดใหม่"><button class="rbtn2" style="white-space:nowrap" title="ตัดยอดถึงตอนนี้ (ซื้อหลังจากนี้นับเป็นยอดใหม่ของรอบถัดไป)" onclick="saveCutoff(${b.userId},nowTh(),this)">⏱ ตอนนี้</button><span class="settledMark" title="ตัดยอดถึงวันที่ซื้อล่าสุดแล้ว">${isSettled(b)?'✓':''}</span></div></td>
     </tr>`
 }
 

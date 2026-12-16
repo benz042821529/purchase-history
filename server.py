@@ -775,6 +775,19 @@ def fetch_all_history(from_ts=None, to_ts=None, strict=False):
             if result:
                 all_entries.extend(result)
 
+    # (2026-12-17) คนที่ดึงไม่สำเร็จ (Roblox ตอบ error/จำกัดความถี่ชั่วคราว) → ลองใหม่ทีละคนช้าๆ อีก 2 รอบ ก่อนยอมแพ้
+    #   เดิมพลาดคนเดียวก็ขึ้น "โหลด log ไม่ครบ" ทั้งหน้า แล้วเปิดใหม่ก็ยิงพร้อมกันทุกคนซ้ำ = ยิ่งโดนจำกัด
+    for rnd in range(2):
+        if not failed:
+            break
+        time.sleep(1.5 * (rnd + 1))
+        retry_uids, failed[:] = list(failed), []
+        for uid in retry_uids:
+            res = fetch_for_key(f"P_{uid}")
+            if res:
+                all_entries.extend(res)
+            time.sleep(0.15)
+
     uids = list({e["uid"] for e in all_entries})
     uid_names = batch_usernames(uids)
     for e in all_entries:

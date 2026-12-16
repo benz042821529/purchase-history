@@ -373,6 +373,36 @@ def fetch_avatars(uids):
     return out
 
 
+MEMBER_USER_TTL = 6 * 3600
+def member_users(uids):
+    """(2026-12-16) หน้าสมาชิกกลุ่ม: {userId: {name, dn, avatar}} · จำรายคน 6 ชม."""
+    out, need = {}, []
+    for u in dict.fromkeys(uids):
+        v = cache_get(("muser", u), MEMBER_USER_TTL)
+        if v is not None:
+            out[u] = dict(v)
+        else:
+            need.append(u)
+    for i in range(0, len(need), 100):
+        batch = need[i:i + 100]
+        try:
+            body = json.dumps({"userIds": batch, "excludeBannedUsers": False}).encode()
+            req = urllib.request.Request("https://users.roblox.com/v1/users", data=body,
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=10) as r:
+                for x in json.loads(r.read().decode()).get("data", []):
+                    v = {"name": x.get("name", ""), "dn": x.get("displayName", "")}
+                    cache_set(("muser", x["id"]), v)
+                    out[x["id"]] = dict(v)
+        except Exception as e:
+            print(f"[member_users] {e}")
+    av = fetch_avatars(list(uids))
+    for u in uids:
+        if u in av:
+            out.setdefault(u, {"name": "", "dn": ""})["avatar"] = av[u]
+    return out
+
+
 GROUP_ID        = 1058733592   # TangsanSoulland
 GROUP_TTL       = 10 * 60      # จำสถานะสมาชิกกลุ่มรายคน 10 นาที
 GROUP_MISS_TTL  = 60
@@ -2140,7 +2170,7 @@ input[type=text]::placeholder{color:#bbb}
     </div>
     <div class="date-row" style="margin-top:10px">
       <div class="fg" style="flex:1;min-width:200px"><label>ค้นหาชื่อ / User ID</label><input type="text" id="nameSearch" placeholder="พิมพ์ชื่อหรือ User ID..." oninput="filterListByName()"></div>
-      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button> <a class="qbtn" id="payoutLink" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#e9fbf1;border-color:#9fe0bd;color:#1e9e5a">💸 หน้าจ่ายโร</a></div>
+      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button> <a class="qbtn" id="payoutLink" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#e9fbf1;border-color:#9fe0bd;color:#1e9e5a">💸 หน้าจ่ายโร</a> <a class="qbtn" id="membersLink" href="#" onclick="this.href='/members/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#eef4ff;border-color:#b9cffb;color:#3a6fd8">👥 สมาชิกกลุ่ม</a></div>
     </div>
     <div class="qrow" id="stFilterRow" style="margin-top:10px">
       <button class="qbtn active" data-st="all" onclick="setStFilter('all')">ทั้งหมด</button>
@@ -2784,7 +2814,9 @@ import news as NEWS  # (2026-11-24) ข่าว Roblox ให้แมพ: GET 
 import joins as JN  # (2026-12-09) คนในเซิร์ฟ + ประวัติคนเข้า (เจ้าของเท่านั้น): GET /joins
 JN.setup(API_KEY, UNIVERSE_ID, OWNER_ID)
 import admin as ADM  # (2026-12-11) แผงแอดมินบนเว็บ: /admin (สั่งคำสั่ง Vantage เข้าแมพ · รหัสเว็บเท่านั้น)
+import members as MB  # (2026-12-16) หน้าสมาชิกกลุ่ม + วันที่เข้ากลุ่มจาก Roblox: /members/<token> (รหัสเว็บ)
 ADM.setup((next((v for k, v in os.environ.items() if k.lower() == "adminpanel" and v.strip()), "") or os.environ.get("ROBLOX_API_KEY") or "").strip() or API_KEY, UNIVERSE_ID, OWNER_ID)  # key ใหม่บน Render ชื่อ adminpanel
+MB.setup([(next((v for k, v in os.environ.items() if k.lower() == "adminpanel" and v.strip()), "") or ""), os.environ.get("ROBLOX_API_KEY") or "", API_KEY], GROUP_ID)
 FO.init(roblox_get=roblox_get, fetch_item_details=fetch_item_details, base=BASE,
         cache_get=cache_get, cache_set=cache_set, catalog_batch=catalog_items_batch)
 
@@ -3097,6 +3129,31 @@ class Handler(BaseHTTPRequestHandler):
             raw = (urllib.parse.parse_qs(parsed.query).get("ids") or [""])[0]
             ids = [int(x) for x in raw.split(",") if x.strip().isdigit()][:100]
             self._json(200, {str(k): v for k, v in fetch_avatars(ids).items()})
+            return
+        if parsed.path.startswith("/members/") and token_ok(parsed.path[len("/members/"):]):
+            b = (with_login(MB.MEMBERS_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN)
+                 .replace("__WAIT__", str(GROUP_WAIT_DAYS))).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html;charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if parsed.path in ("/api/members", "/api/members/users"):
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            try:
+                if parsed.path == "/api/members":
+                    self._json(200, MB.list_members())
+                else:
+                    raw = (urllib.parse.parse_qs(parsed.query).get("ids") or [""])[0]
+                    ids = [int(x) for x in raw.split(",") if x.strip().isdigit()][:100]
+                    self._json(200, {str(k): v for k, v in member_users(ids).items()})
+            except MB.NoPermission as e:
+                self._json(403, {"message": str(e), "code": "perm"})
+            except Exception as e:
+                print(f"[members] {e}")
+                self._json(500, {"message": str(e)})
             return
         if parsed.path.startswith("/payout/") and token_ok(parsed.path[len("/payout/"):]):
             b = with_login(PAYOUT_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()

@@ -500,10 +500,25 @@ def attach_avatars(rows):
     except Exception as e:
         print(f"[group join] {e}")
         joins = {}
+    # (2026-12-19) วันที่เข้ากลุ่มจาก Roblox โดยตรง (หน้าสมาชิกกลุ่ม · ออกแล้วเข้าใหม่ = นับจากวันเข้าล่าสุด ตรงกับกฎ payout ของ Roblox)
+    #   ใช้แทนวันที่ที่แมพจดไว้ (รู้เฉพาะคนที่กดเข้ากลุ่มตอนอยู่ในแมพ) · ดึงรายชื่อไม่ได้ = ใช้ข้อมูลเดิม
+    rb = None
+    try:
+        rb = {m["uid"]: (m.get("joinAt") or 0) for m in (MB.list_members().get("members") or [])}
+    except Exception as e:
+        print(f"[group members roblox] {e}")
     for b in rows:
-        b["avatar"] = avatars.get(b.get("userId"), "")
-        b["inGroup"] = groups.get(b.get("userId"))
-        b["groupJoinAt"] = joins.get(b.get("userId")) if b["inGroup"] is True else None
+        uid = b.get("userId")
+        b["avatar"] = avatars.get(uid, "")
+        b["inGroup"] = groups.get(uid)
+        b["groupJoinAt"] = joins.get(uid) if b["inGroup"] is True else None
+        if rb:
+            if uid in rb:
+                b["inGroup"] = True
+                b["groupJoinAt"] = rb[uid] or b["groupJoinAt"]
+            elif b["inGroup"] is True:
+                b["inGroup"] = False  # Roblox บอกว่าไม่อยู่กลุ่มแล้ว (ออกไปแล้ว)
+                b["groupJoinAt"] = None
     return rows
 
 
@@ -1477,6 +1492,91 @@ def payout_csv_bytes(bt):
     return ("userId,payoutInRobux\n" + "".join(f"{r['uid']},{r['amount']}\n" for r in rows)).encode("utf-8")
 
 
+# ==================== (2026-12-19) ประวัติคืนโรทั้งหมด (/payhistory/<token>) ====================
+# ตัดยอดเองทีละคน (ปุ่มวันตัดยอดในหน้าค่าคอม · ใช้ตอนจ่ายผ่าน Roblox Plus) เดิมจำแค่ "วันตัดยอดล่าสุด" → ตอนนี้จดทุกครั้งใน gist ไฟล์ manual_payouts.json
+#   ยอด = ส่วนลูกค้า 25% ของยอดที่ซื้อระหว่างวันตัดยอดเดิม → วันตัดยอดใหม่ (คิดแบบเดียวกับยอดค้างจ่าย)
+# หน้าประวัติ = จ่ายผ่านกลุ่ม (ชุดใน payouts.json ที่ตัดยอดแล้ว) + ตัดยอดเอง เรียงตามเวลาล่าสุดก่อน
+MANUAL_FILE = "manual_payouts.json"
+MANUAL_KEEP = 3000
+
+
+def _read_manual():
+    f = (_gist_request("GET").get("files") or {}).get(MANUAL_FILE)
+    content = (f or {}).get("content", "").strip()
+    data = json.loads(content) if content else []
+    return data if isinstance(data, list) else []
+
+
+def record_manual_cutoff(uid, old_cut, new_cut):
+    """จดการตัดยอดเอง 1 ครั้ง (เรียกใน thread หลังบันทึกวันตัดยอดสำเร็จ) · พังก็ไม่กระทบการตัดยอด"""
+    try:
+        if (old_cut or None) == (new_cut or None):
+            return
+        name, username = str(uid), ""
+        try:
+            for b in fetch_commission_data():
+                if b.get("userId") == uid:
+                    name = b.get("displayName") or b.get("username") or name
+                    username = b.get("username") or ""
+                    break
+        except Exception:
+            pass
+        old_ts, new_ts = cutoff_from_ts(old_cut), cutoff_from_ts(new_cut)
+        rec = {"id": f"m{int(time.time()*1000)}-{uid}", "at": int(time.time()), "uid": uid, "name": name,
+               "username": username, "from": old_cut or None, "to": new_cut or None, "method": "plus"}
+        if not new_cut:
+            rec.update(kind="clear", amount=0, exact=0)
+        elif new_ts <= old_ts:
+            rec.update(kind="back", amount=0, exact=0)
+        else:
+            entries = fetch_history(uid, from_ts=old_ts or None, to_ts=new_ts - 1)
+            if entries is None:
+                rec.update(kind="cut", amount=None, exact=None, note="ดึงรายการซื้อไม่สำเร็จ")
+            else:
+                base = sum((e.get("p") or 0) for e in entries if entry_earns_commission(e))
+                exact = buyer_share(round(base * COMMISSION_RATE, 2))
+                rec.update(kind="cut", exact=exact, amount=int(math.floor(exact)), base=base,
+                           count=sum(1 for e in entries if entry_earns_commission(e)))
+        with _payout_lock:
+            data = _read_manual()
+            data.append(rec)
+            content = json.dumps(data[-MANUAL_KEEP:], ensure_ascii=False)
+            _gist_request("PATCH", {"files": {MANUAL_FILE: {"content": content}}})
+        _cache.pop(("payHistory",), None)
+    except Exception as e:
+        print(f"[record_manual_cutoff {uid}] {e}")
+
+
+def payout_history():
+    hit = cache_get(("payHistory",), 30)
+    if hit is not None:
+        return hit
+    rows = []
+    for bt in payouts_cached():
+        if bt.get("status") == "cancelled":
+            continue
+        for r in bt.get("rows", []):
+            if not r.get("settled"):
+                continue
+            rows.append({"t": r.get("settledAt") or bt.get("created") or 0, "method": "group", "kind": "cut",
+                         "uid": r.get("uid"), "name": r.get("name"), "username": r.get("username") or "",
+                         "amount": r.get("amount"), "exact": r.get("exact"), "ref": bt.get("id"), "to": bt.get("cutoff")})
+    try:
+        manual = _read_manual()
+    except Exception as e:
+        print(f"[payout_history manual] {e}")
+        manual = []
+    for m in manual:
+        rows.append({"t": m.get("at") or 0, "method": m.get("method") or "plus", "kind": m.get("kind") or "cut",
+                     "uid": m.get("uid"), "name": m.get("name"), "username": m.get("username") or "",
+                     "amount": m.get("amount"), "exact": m.get("exact"), "from": m.get("from"), "to": m.get("to"),
+                     "count": m.get("count"), "note": m.get("note")})
+    rows.sort(key=lambda x: -(x.get("t") or 0))
+    out = {"rows": rows, "since": min((m.get("at") or 0) for m in manual) if manual else None}
+    cache_set(("payHistory",), out)
+    return out
+
+
 def commission_sheet_rows():
     """แถวสำหรับไฟล์ดาวน์โหลด: [ชื่อ, username, userId, วันตัดยอด, วันซื้อล่าสุด (เวลาไทย), ค้างจ่าย] เรียงตามวันตัดยอด แล้ววันซื้อล่าสุด ใหม่ → เก่า"""
     tz = datetime.timezone(datetime.timedelta(hours=7))
@@ -2118,12 +2218,13 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>
 </div>
-<div class="box"><h2>📜 ประวัติการจ่าย</h2><div id="history"></div></div>
+<div class="box"><h2>📜 ประวัติการจ่าย <a id="allHistLink" href="#" target="_blank" rel="noopener" style="float:right;font-size:12px;font-weight:700;color:#c77700;text-decoration:none">ดูประวัติคืนโรทั้งหมด (กลุ่ม + Plus) →</a></h2><div id="history"></div></div>
 <div class="box"><h2>⏳ ยังจ่ายไม่ได้</h2><div id="waiting"></div></div>
 </div>
 <script>
 const TOKEN='__VIEW_TOKEN__'
 document.getElementById('backLink').href='/commission/'+encodeURIComponent(TOKEN)
+document.getElementById('allHistLink').href='/payhistory/'+encodeURIComponent(TOKEN)
 const q=(p)=>p+(p.includes('?')?'&':'?')+'token='+encodeURIComponent(TOKEN)
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const R=n=>'R$ '+Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2})
@@ -2207,6 +2308,117 @@ async function cancelB(id){
 load()
 </script></body></html>"""
 
+
+
+# (2026-12-19) หน้าประวัติคืนโรทั้งหมด (จ่ายผ่านกลุ่ม + ตัดยอดเอง/Roblox Plus) เรียงตามเวลา
+PAYHISTORY_HTML = r"""<!DOCTYPE html>
+<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ประวัติคืนโร</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#f0f2f7;color:#1a1a2e;font-family:'Segoe UI',sans-serif;padding:24px 14px}
+.wrap{max-width:1000px;margin:0 auto}
+h1{font-size:22px;font-weight:800}
+.sub{color:#888;font-size:12px;margin:4px 0 18px;line-height:1.5}
+a.back{float:right;padding:8px 14px;background:#fff;border:1.5px solid #e4e6ef;border-radius:9px;color:#4f8ef7;font-size:13px;font-weight:700;text-decoration:none;margin-left:6px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:14px}
+.card{background:#fff;border-radius:14px;padding:14px 16px;border:2px solid transparent}
+.card .v{font-size:22px;font-weight:800}.card .l{font-size:12px;color:#777;margin-top:2px}
+.card.b{border-color:#b9cffb}.card.b .v{color:#3a6fd8}.card.g{border-color:#9fe0bd}.card.g .v{color:#1e9e5a}
+.card.o{border-color:#f6d2a2}.card.o .v{color:#c77700}.card.p .v{color:#8b5cf6}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.bar input{flex:1;min-width:200px;padding:10px 12px;border:1.5px solid #e4e6ef;border-radius:10px;font-size:14px;background:#fff}
+.fbtn{padding:8px 13px;border:1.5px solid #e4e6ef;border-radius:999px;background:#fff;font-size:13px;font-weight:700;color:#555;cursor:pointer}
+.fbtn.on{background:#4f8ef7;border-color:#4f8ef7;color:#fff}
+.box{background:#fff;border-radius:14px;padding:6px 16px 10px;margin-bottom:12px}
+.day{display:flex;justify-content:space-between;align-items:center;padding:12px 0 6px;border-bottom:1px solid #eee;font-weight:800;font-size:14px}
+.day span{color:#888;font-weight:600;font-size:12px}
+.r{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #f3f3f6;font-size:13px}
+.r .tm{width:44px;color:#999;font-size:12px;flex-shrink:0}
+.r .who{flex:1;min-width:0}.r .who b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r .who small{color:#999;font-size:11px}
+.r .amt{font-weight:800;white-space:nowrap;text-align:right;min-width:70px}
+.chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.chip.group{background:#e3f6ec;color:#1e9e5a}.chip.plus{background:#f1eaff;color:#7c3aed}.chip.back{background:#f1f1f4;color:#888}
+.status{font-size:13px;color:#888;min-height:18px;margin-bottom:10px}.status.err{color:#ef4444}
+.empty{color:#999;font-size:13px;padding:16px 0;text-align:center}
+.note{background:#fff8e6;border:1.5px solid #f6d2a2;border-radius:12px;padding:10px 14px;font-size:12px;color:#8a5a00;margin-bottom:12px;line-height:1.5}
+</style></head><body><div class="wrap">
+<a class="back" href="#" id="backLink">← หน้าค่าคอม</a><a class="back" href="#" id="payLink">💸 หน้าจ่ายโร</a>
+<h1>📜 ประวัติคืนโร</h1>
+<div class="sub">รวมทุกครั้งที่คืนโรให้ลูกค้า เรียงจากล่าสุด · 🟢 ผ่านกลุ่ม = จ่ายจากหน้าจ่ายโร (Payouts ของกลุ่ม) · 🟣 Plus/ตัดยอดเอง = ตั้งวันตัดยอดทีละคนในหน้าค่าคอม</div>
+<div class="note" id="sinceNote" style="display:none"></div>
+<div class="status" id="status">กำลังโหลด...</div>
+<div class="cards">
+  <div class="card b"><div class="v" id="cAll">-</div><div class="l">คืนโรทั้งหมด</div></div>
+  <div class="card g"><div class="v" id="cGroup">-</div><div class="l">ผ่านกลุ่ม</div></div>
+  <div class="card p"><div class="v" id="cPlus">-</div><div class="l">Plus / ตัดยอดเอง</div></div>
+  <div class="card o"><div class="v" id="cMonth">-</div><div class="l">เดือนนี้</div></div>
+</div>
+<div class="bar">
+  <input id="q" placeholder="🔍 ค้นหาชื่อ / @username / ID" oninput="render()">
+  <button class="fbtn on" data-f="all" onclick="setF('all')">ทั้งหมด</button>
+  <button class="fbtn" data-f="group" onclick="setF('group')">ผ่านกลุ่ม</button>
+  <button class="fbtn" data-f="plus" onclick="setF('plus')">Plus / ตัดยอดเอง</button>
+</div>
+<div class="box" id="list"></div>
+</div>
+<script>
+const TOKEN='__VIEW_TOKEN__'
+document.getElementById('backLink').href='/commission/'+encodeURIComponent(TOKEN)
+document.getElementById('payLink').href='/payout/'+encodeURIComponent(TOKEN)
+let ROWS=[],F='all'
+const TH=7*3600e3
+const R=n=>'R$ '+Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const dkey=t=>new Date(t*1000+TH).toISOString().slice(0,10)
+const DOW=['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์']
+function dlabel(k){const d=new Date(k+'T00:00:00Z');return 'วัน'+DOW[d.getUTCDay()]+' '+k.slice(8,10)+'/'+k.slice(5,7)+'/'+k.slice(0,4)}
+const hm=t=>new Date(t*1000+TH).toISOString().slice(11,16)
+function fcut(c){if(!c)return '';const d=c.slice(0,10).split('-');return d[2]+'/'+d[1]+(c.includes('T')?' '+c.slice(11,16):'')}
+function setF(f){F=f;document.querySelectorAll('.fbtn').forEach(b=>b.classList.toggle('on',b.dataset.f===f));render()}
+function amtOf(r){return r.kind==='cut'?(r.amount||0):0}
+function render(){
+  const q=document.getElementById('q').value.trim().toLowerCase()
+  const list=ROWS.filter(r=>(F==='all'||r.method===F)&&(!q||String(r.name||'').toLowerCase().includes(q)||String(r.username||'').toLowerCase().includes(q)||String(r.uid).includes(q)))
+  const el=document.getElementById('list')
+  if(!list.length){el.innerHTML='<div class="empty">ยังไม่มีรายการ</div>';return}
+  const days={},order=[]
+  for(const r of list){const k=dkey(r.t);if(!days[k]){days[k]=[];order.push(k)}days[k].push(r)}
+  el.innerHTML=order.map(k=>{
+    const rs=days[k],tot=rs.reduce((a,r)=>a+amtOf(r),0),n=rs.filter(r=>r.kind==='cut').length
+    return '<div class="day">'+dlabel(k)+'<span>'+n+' รายการ · '+R(tot)+'</span></div>'+rs.map(r=>{
+      const chip=r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">Plus/ตัดยอดเอง</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
+      let det=''
+      if(r.method==='group')det='ชุด '+esc(r.ref)
+      else if(r.kind==='cut')det=(r.from?'ยอดหลัง '+fcut(r.from):'ยอดทั้งหมด')+' → '+fcut(r.to)+(r.count?' · '+r.count+' ชิ้น':'')
+      else det=(r.from?fcut(r.from):'-')+' → '+(r.to?fcut(r.to):'ไม่มี')
+      if(r.note)det+=' · '+esc(r.note)
+      const a=r.kind!=='cut'?'<span style="color:#aaa">-</span>':(r.amount==null?'<span style="color:#ef4444">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<br><small style="color:#aaa;font-weight:600">('+r.exact+')</small>':''))
+      return '<div class="r"><div class="tm">'+hm(r.t)+'</div><div class="who"><b>'+esc(r.name||r.uid)+'</b><small>'+(r.username?'@'+esc(r.username)+' · ':'')+'ID '+r.uid+' · '+det+'</small></div>'+chip+'<div class="amt">'+a+'</div></div>'
+    }).join('')
+  }).join('')
+}
+async function load(){
+  try{
+    const r=await fetch('/api/payout/history');const j=await r.json()
+    if(!r.ok)throw new Error(j.message||r.status)
+    ROWS=j.rows||[]
+    const sum=f=>ROWS.filter(f).reduce((a,r)=>a+amtOf(r),0)
+    const mk=dkey(Date.now()/1000).slice(0,7)
+    document.getElementById('cAll').textContent=R(sum(r=>true))
+    document.getElementById('cGroup').textContent=R(sum(r=>r.method==='group'))
+    document.getElementById('cPlus').textContent=R(sum(r=>r.method!=='group'))
+    document.getElementById('cMonth').textContent=R(sum(r=>dkey(r.t).slice(0,7)===mk))
+    const sn=document.getElementById('sinceNote')
+    sn.style.display='block'
+    sn.textContent=j.since?('ตัดยอดเองทีละคน (Plus) เริ่มจดตั้งแต่ '+dlabel(dkey(j.since))+' · ก่อนหน้านั้นเว็บไม่ได้เก็บยอดไว้'):'ตัดยอดเองทีละคน (Plus) จะเริ่มขึ้นในหน้านี้ตั้งแต่ครั้งต่อไปที่ตั้งวันตัดยอด · ก่อนหน้านี้เว็บไม่ได้เก็บยอดไว้'
+    document.getElementById('status').textContent=''
+    render()
+  }catch(e){document.getElementById('status').className='status err';document.getElementById('status').textContent='โหลดไม่สำเร็จ: '+e.message}
+}
+load()
+</script></body></html>"""
 
 # (2026-12-16) หน้าใส่รหัสสำหรับหน้าลิงก์ลับ (ค่าคอม / จ่ายโร / ทั้งหมด / inspect) -- ทุก /api/ แนบรหัสให้เอง · ผิด = เด้งหน้าใส่รหัส
 LOGIN_GATE = r"""<script>
@@ -2409,7 +2621,7 @@ input[type=text]::placeholder{color:#bbb}
     </div>
     <div class="date-row" style="margin-top:10px">
       <div class="fg" style="flex:1;min-width:200px"><label>ค้นหาชื่อ / User ID</label><input type="text" id="nameSearch" placeholder="พิมพ์ชื่อหรือ User ID..." oninput="filterListByName()"></div>
-      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button> <a class="qbtn" id="payoutLink" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#e9fbf1;border-color:#9fe0bd;color:#1e9e5a">💸 หน้าจ่ายโร</a> <a class="qbtn" id="membersLink" href="#" onclick="this.href='/members/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#eef4ff;border-color:#b9cffb;color:#3a6fd8">👥 สมาชิกกลุ่ม</a></div>
+      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button> <a class="qbtn" id="payoutLink" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#e9fbf1;border-color:#9fe0bd;color:#1e9e5a">💸 หน้าจ่ายโร</a> <a class="qbtn" id="membersLink" href="#" onclick="this.href='/members/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#eef4ff;border-color:#b9cffb;color:#3a6fd8">👥 สมาชิกกลุ่ม</a> <a class="qbtn" id="payHistLink" href="#" onclick="this.href='/payhistory/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#fff4e0;border-color:#f6d2a2;color:#c77700">📜 ประวัติคืนโร</a></div>
     </div>
     <div class="qrow" id="stFilterRow" style="margin-top:10px">
       <button class="qbtn active" data-st="all" onclick="setStFilter('all')">ทั้งหมด</button>
@@ -2542,7 +2754,7 @@ function copyUid(uid,btn){
     if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(txt).then(done,fallback)}else{fallback()}
 }
 
-// (2026-12-15) นับ 15 วันหลังเข้ากลุ่ม (คืนโรผ่านกลุ่มได้) · รู้วันที่เฉพาะคนที่เข้ากลุ่มตอนอยู่ในแมพ
+// (2026-12-15) นับ 15 วันหลังเข้ากลุ่ม (คืนโรผ่านกลุ่มได้) · (2026-12-19) วันที่จาก Roblox โดยตรง (เข้าล่าสุด)
 function grp15(b){const at=Number(b.groupJoinAt)||0;if(!at)return '';const left=Math.ceil((at+15*86400-Date.now()/1000)/86400);const d=new Date((at+7*3600)*1000);const ds=String(d.getUTCDate()).padStart(2,'0')+'/'+String(d.getUTCMonth()+1).padStart(2,'0')+'/'+d.getUTCFullYear();
  return left>0?'<span class="grp wait" title="เข้ากลุ่มเมื่อ '+ds+' · ครบ 15 วันแล้วถึงส่งโรผ่านกลุ่มได้">⏳ อีก '+left+' วันครบ 15 วัน</span>':'<span class="grp in" title="เข้ากลุ่มเมื่อ '+ds+'">✓ ครบ 15 วัน</span>'}
 function rowHtml(b,i){
@@ -3195,7 +3407,9 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json(400, {"message": f"invalid body: {e}"}); return
             try:
+                _old_cut = load_cutoffs().get(str(uid))  # (2026-12-19) จำวันตัดยอดเดิมไว้ จดประวัติคืนโร
                 save_cutoff(uid, date_str)
+                threading.Thread(target=record_manual_cutoff, args=(uid, _old_cut, date_str), daemon=True).start()
                 _cache.pop(("payoutPreview",), None)  # (2026-12-16) หน้าจ่ายโรเห็นวันตัดยอดใหม่ทันที
                 self._json(200, {"ok": True})
             except Exception as e:
@@ -3409,6 +3623,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
+            return
+        if parsed.path.startswith("/payhistory/") and token_ok(parsed.path[len("/payhistory/"):]):
+            b = with_login(PAYHISTORY_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html;charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if parsed.path == "/api/payout/history":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            try:
+                self._json(200, payout_history())
+            except Exception as e:
+                print(f"[payout history] {e}")
+                self._json(500, {"message": str(e)})
             return
         if parsed.path in ("/api/payout/preview", "/api/payout/batches", "/api/payout/csv"):
             p = urllib.parse.parse_qs(parsed.query)

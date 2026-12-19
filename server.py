@@ -2312,93 +2312,133 @@ load()
 
 # (2026-12-19) หน้าประวัติคืนโรทั้งหมด (จ่ายผ่านกลุ่ม + ตัดยอดเอง/Roblox Plus) เรียงตามเวลา
 PAYHISTORY_HTML = r"""<!DOCTYPE html>
-<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#7c5cff">
 <title>ประวัติคืนโร</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:#f0f2f7;color:#1a1a2e;font-family:'Segoe UI',sans-serif;padding:24px 14px}
-.wrap{max-width:1000px;margin:0 auto}
-h1{font-size:22px;font-weight:800}
-.sub{color:#888;font-size:12px;margin:4px 0 18px;line-height:1.5}
-a.back{float:right;padding:8px 14px;background:#fff;border:1.5px solid #e4e6ef;border-radius:9px;color:#4f8ef7;font-size:13px;font-weight:700;text-decoration:none;margin-left:6px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:14px}
-.card{background:#fff;border-radius:14px;padding:14px 16px;border:2px solid transparent}
-.card .v{font-size:22px;font-weight:800}.card .l{font-size:12px;color:#777;margin-top:2px}
-.card.b{border-color:#b9cffb}.card.b .v{color:#3a6fd8}.card.g{border-color:#9fe0bd}.card.g .v{color:#1e9e5a}
-.card.o{border-color:#f6d2a2}.card.o .v{color:#c77700}.card.p .v{color:#8b5cf6}
-.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
-.bar input{flex:1;min-width:200px;padding:10px 12px;border:1.5px solid #e4e6ef;border-radius:10px;font-size:14px;background:#fff}
-.fbtn{padding:8px 13px;border:1.5px solid #e4e6ef;border-radius:999px;background:#fff;font-size:13px;font-weight:700;color:#555;cursor:pointer}
-.fbtn.on{background:#4f8ef7;border-color:#4f8ef7;color:#fff}
-.box{background:#fff;border-radius:14px;padding:6px 16px 10px;margin-bottom:12px}
-.day{display:flex;justify-content:space-between;align-items:center;padding:12px 0 6px;border-bottom:1px solid #eee;font-weight:800;font-size:14px}
-.day span{color:#888;font-weight:600;font-size:12px}
-.r{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #f3f3f6;font-size:13px}
-.r .tm{width:44px;color:#999;font-size:12px;flex-shrink:0}
-.r .who{flex:1;min-width:0}.r .who b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.r .who small{color:#999;font-size:11px}
-.r .amt{font-weight:800;white-space:nowrap;text-align:right;min-width:70px}
-.chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
-.chip.group{background:#e3f6ec;color:#1e9e5a}.chip.plus{background:#f1eaff;color:#7c3aed}.chip.back{background:#f1f1f4;color:#888}
-.status{font-size:13px;color:#888;min-height:18px;margin-bottom:10px}.status.err{color:#ef4444}
-.empty{color:#999;font-size:13px;padding:16px 0;text-align:center}
-.note{background:#fff8e6;border:1.5px solid #f6d2a2;border-radius:12px;padding:10px 14px;font-size:12px;color:#8a5a00;margin-bottom:12px;line-height:1.5}
-</style></head><body><div class="wrap">
-<a class="back" href="#" id="backLink">← หน้าค่าคอม</a><a class="back" href="#" id="payLink">💸 หน้าจ่ายโร</a>
-<h1>📜 ประวัติคืนโร</h1>
-<div class="sub">รวมทุกครั้งที่คืนโรให้ลูกค้า เรียงจากล่าสุด · 🟢 ผ่านกลุ่ม = จ่ายจากหน้าจ่ายโร (Payouts ของกลุ่ม) · 🟣 ตัดยอดรายคน = ตั้งวันตัดยอดทีละคนในหน้าค่าคอม (จ่ายผ่าน Plus หรือโรกลุ่มก็ได้)</div>
-<div class="note" id="sinceNote" style="display:none"></div>
-<div class="status" id="status">กำลังโหลด...</div>
-<div class="cards">
-  <div class="card b"><div class="v" id="cAll">-</div><div class="l">คืนโรทั้งหมด</div></div>
-  <div class="card g"><div class="v" id="cGroup">-</div><div class="l">ผ่านกลุ่ม</div></div>
-  <div class="card p"><div class="v" id="cPlus">-</div><div class="l">ตัดยอดรายคน</div></div>
-  <div class="card o"><div class="v" id="cMonth">-</div><div class="l">เดือนนี้</div></div>
-</div>
-<div class="bar">
-  <input id="q" placeholder="🔍 ค้นหาชื่อ / @username / ID" oninput="render()">
-  <button class="fbtn on" data-f="all" onclick="setF('all')">ทั้งหมด</button>
-  <button class="fbtn" data-f="group" onclick="setF('group')">ผ่านกลุ่ม</button>
-  <button class="fbtn" data-f="plus" onclick="setF('plus')">ตัดยอดรายคน</button>
-</div>
-<div class="box" id="list"></div>
+:root{--bg:#f4f2fb;--card:#fff;--ink:#1f1a33;--sub:#8a84a3;--line:#eeebf7;--violet:#7c5cff;--green:#16a36a;--orange:#e08a00;--blue:#3a6fd8}
+body{background:var(--bg);color:var(--ink);font-family:'Segoe UI',-apple-system,'Noto Sans Thai',sans-serif;-webkit-font-smoothing:antialiased;padding-bottom:env(safe-area-inset-bottom)}
+.hero{background:linear-gradient(135deg,#7c5cff 0%,#b05cff 55%,#ff7eb3 100%);color:#fff;padding:22px 16px 64px}
+.hero .in{max-width:900px;margin:0 auto}
+.nav{display:flex;gap:8px;justify-content:flex-end;margin-bottom:14px;flex-wrap:wrap}
+.nav a{padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font-size:12.5px;font-weight:700;text-decoration:none;backdrop-filter:blur(6px)}
+.nav a:active{background:rgba(255,255,255,.3)}
+h1{font-size:26px;font-weight:800;letter-spacing:.2px}
+.lead{font-size:13px;opacity:.9;margin-top:6px;line-height:1.55}
+.wrap{max-width:900px;margin:-46px auto 0;padding:0 12px 30px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+.card{background:var(--card);border-radius:16px;padding:14px;box-shadow:0 6px 20px rgba(80,60,160,.08)}
+.card .ic{font-size:18px}.card .v{font-size:21px;font-weight:800;margin-top:4px;white-space:nowrap}
+.card .l{font-size:12px;color:var(--sub);margin-top:2px}
+.card.all .v{color:var(--blue)}.card.grp .v{color:var(--green)}.card.per .v{color:var(--violet)}.card.mon .v{color:var(--orange)}
+.note{background:#fff8e8;border:1px solid #f7dfae;color:#8a5a00;border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.5;margin-bottom:12px;display:none}
+.tools{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0 10px;margin-bottom:4px}
+.search{position:relative}
+.search input{width:100%;padding:12px 14px 12px 40px;border:none;border-radius:14px;font-size:15px;background:var(--card);box-shadow:0 3px 12px rgba(80,60,160,.07);outline:none}
+.search input:focus{box-shadow:0 0 0 2px var(--violet)}
+.search span{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:15px;opacity:.6}
+.seg{display:flex;background:#e9e5f7;border-radius:12px;padding:3px;margin-top:8px}
+.seg button{flex:1;padding:9px 6px;border:none;background:transparent;border-radius:9px;font-size:13px;font-weight:700;color:#6c6688;cursor:pointer;white-space:nowrap}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 2px 6px rgba(0,0,0,.08)}
+.status{font-size:13px;color:var(--sub);text-align:center;padding:8px 0}.status.err{color:#e5484d}
+.day{display:flex;justify-content:space-between;align-items:baseline;margin:16px 4px 8px}
+.day b{font-size:14px}.day span{font-size:12px;color:var(--sub);font-weight:600}
+.list{background:var(--card);border-radius:16px;overflow:hidden;box-shadow:0 4px 16px rgba(80,60,160,.06)}
+.r{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line)}
+.r:first-child{border-top:none}
+.av{width:42px;height:42px;border-radius:50%;flex-shrink:0;background:#eee center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;font-size:16px}
+.mid{flex:1;min-width:0}
+.mid .n{font-weight:700;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mid .m{font-size:12px;color:var(--sub);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mid .d{font-size:11.5px;color:#aaa3c2;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.right{text-align:right;flex-shrink:0}
+.amt{font-weight:800;font-size:16px}
+.amt small{display:block;font-size:11px;color:#aaa3c2;font-weight:600}
+.chip{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700}
+.chip.group{background:#e2f6ec;color:var(--green)}.chip.plus{background:#efe9ff;color:var(--violet)}.chip.back{background:#f0eff4;color:#8f8aa3}
+.r.muted{opacity:.65}
+.empty{text-align:center;color:var(--sub);padding:40px 10px;font-size:14px}
+.empty div{font-size:34px;margin-bottom:6px}
+@media(max-width:640px){
+  h1{font-size:22px}.hero{padding:16px 14px 58px}
+  .cards{grid-template-columns:repeat(2,1fr);gap:8px}
+  .card{padding:12px}.card .v{font-size:18px}
+  .r{padding:11px 12px;gap:10px}.av{width:38px;height:38px}
+  .mid .d{display:none}
+}
+</style></head><body>
+<div class="hero"><div class="in">
+  <div class="nav"><a href="#" id="payLink">💸 หน้าจ่ายโร</a><a href="#" id="backLink">← หน้าค่าคอม</a></div>
+  <h1>📜 ประวัติคืนโร</h1>
+  <div class="lead">ทุกครั้งที่คืนโรให้ลูกค้า เรียงจากล่าสุด<br>🟢 ผ่านกลุ่ม = จ่ายจากหน้าจ่ายโร · 🟣 ตัดยอดรายคน = ตั้งวันตัดยอดในหน้าค่าคอม (Plus หรือโรกลุ่ม)</div>
+</div></div>
+<div class="wrap">
+  <div class="cards">
+    <div class="card all"><div class="ic">💰</div><div class="v" id="cAll">-</div><div class="l">คืนโรทั้งหมด</div></div>
+    <div class="card grp"><div class="ic">🟢</div><div class="v" id="cGroup">-</div><div class="l">ผ่านกลุ่ม</div></div>
+    <div class="card per"><div class="ic">🟣</div><div class="v" id="cPlus">-</div><div class="l">ตัดยอดรายคน</div></div>
+    <div class="card mon"><div class="ic">📅</div><div class="v" id="cMonth">-</div><div class="l">เดือนนี้</div></div>
+  </div>
+  <div class="note" id="sinceNote"></div>
+  <div class="tools">
+    <div class="search"><span>🔍</span><input id="q" placeholder="ค้นหาชื่อ / @username / ID" oninput="render()" autocomplete="off"></div>
+    <div class="seg">
+      <button class="on" data-f="all" onclick="setF('all')">ทั้งหมด</button>
+      <button data-f="group" onclick="setF('group')">ผ่านกลุ่ม</button>
+      <button data-f="plus" onclick="setF('plus')">ตัดยอดรายคน</button>
+    </div>
+  </div>
+  <div class="status" id="status">กำลังโหลด...</div>
+  <div id="list"></div>
 </div>
 <script>
 const TOKEN='__VIEW_TOKEN__'
 document.getElementById('backLink').href='/commission/'+encodeURIComponent(TOKEN)
 document.getElementById('payLink').href='/payout/'+encodeURIComponent(TOKEN)
-let ROWS=[],F='all'
+let ROWS=[],F='all',AV={}
 const TH=7*3600e3
 const R=n=>'R$ '+Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2})
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const dkey=t=>new Date(t*1000+TH).toISOString().slice(0,10)
 const DOW=['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์']
-function dlabel(k){const d=new Date(k+'T00:00:00Z');return 'วัน'+DOW[d.getUTCDay()]+' '+k.slice(8,10)+'/'+k.slice(5,7)+'/'+k.slice(0,4)}
+const MON=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.']
+function dlabel(k){const d=new Date(k+'T00:00:00Z');const today=dkey(Date.now()/1000),yest=dkey(Date.now()/1000-86400)
+  const base=DOW[d.getUTCDay()]+' '+d.getUTCDate()+' '+MON[d.getUTCMonth()]+' '+(d.getUTCFullYear()+543)
+  return k===today?'วันนี้ · '+base:k===yest?'เมื่อวาน · '+base:'วัน'+base}
 const hm=t=>new Date(t*1000+TH).toISOString().slice(11,16)
-function fcut(c){if(!c)return '';const d=c.slice(0,10).split('-');return d[2]+'/'+d[1]+(c.includes('T')?' '+c.slice(11,16):'')}
-function setF(f){F=f;document.querySelectorAll('.fbtn').forEach(b=>b.classList.toggle('on',b.dataset.f===f));render()}
+function fcut(c){if(!c)return '';const d=c.slice(0,10).split('-');return Number(d[2])+' '+MON[Number(d[1])-1]+(c.includes('T')?' '+c.slice(11,16):'')}
+const COLORS=['#7c5cff','#ff7eb3','#16a36a','#e08a00','#3a6fd8','#e5484d','#0ea5a4']
+function avatar(r){const u=AV[r.uid];if(u)return '<div class="av" style="background-image:url('+esc(u)+')"></div>'
+  const ch=(String(r.name||'?').trim()[0]||'?').toUpperCase();return '<div class="av" style="background:'+COLORS[Number(r.uid)%COLORS.length]+'">'+esc(ch)+'</div>'}
+function setF(f){F=f;document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.f===f));render()}
 function amtOf(r){return r.kind==='cut'?(r.amount||0):0}
 function render(){
   const q=document.getElementById('q').value.trim().toLowerCase()
   const list=ROWS.filter(r=>(F==='all'||r.method===F)&&(!q||String(r.name||'').toLowerCase().includes(q)||String(r.username||'').toLowerCase().includes(q)||String(r.uid).includes(q)))
   const el=document.getElementById('list')
-  if(!list.length){el.innerHTML='<div class="empty">ยังไม่มีรายการ</div>';return}
+  if(!list.length){el.innerHTML='<div class="list"><div class="empty"><div>🗂️</div>'+(q?'ไม่เจอรายการที่ค้นหา':F==='plus'?'ยังไม่มีการตัดยอดรายคน':'ยังไม่มีรายการ')+'</div></div>';return}
   const days={},order=[]
   for(const r of list){const k=dkey(r.t);if(!days[k]){days[k]=[];order.push(k)}days[k].push(r)}
   el.innerHTML=order.map(k=>{
     const rs=days[k],tot=rs.reduce((a,r)=>a+amtOf(r),0),n=rs.filter(r=>r.kind==='cut').length
-    return '<div class="day">'+dlabel(k)+'<span>'+n+' รายการ · '+R(tot)+'</span></div>'+rs.map(r=>{
+    return '<div class="day"><b>'+dlabel(k)+'</b><span>'+n+' คน · '+R(tot)+'</span></div><div class="list">'+rs.map(r=>{
       const chip=r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
       let det=''
-      if(r.method==='group')det='ชุด '+esc(r.ref)
-      else if(r.manual)det='ตัดยอด '+fcut(r.to)
+      if(r.method==='group')det='ชุดจ่าย '+esc(r.ref)
       else if(r.kind==='cut')det=(r.from?'ยอดหลัง '+fcut(r.from):'ยอดทั้งหมด')+' → '+fcut(r.to)+(r.count?' · '+r.count+' ชิ้น':'')
       else det=(r.from?fcut(r.from):'-')+' → '+(r.to?fcut(r.to):'ไม่มี')
       if(r.note)det+=' · '+esc(r.note)
-      const a=r.kind!=='cut'?'<span style="color:#aaa">-</span>':(r.amount==null?'<span style="color:#ef4444">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<br><small style="color:#aaa;font-weight:600">('+r.exact+')</small>':''))
-      return '<div class="r"><div class="tm">'+hm(r.t)+'</div><div class="who"><b>'+esc(r.name||r.uid)+'</b><small>'+(r.username?'@'+esc(r.username)+' · ':'')+'ID '+r.uid+' · '+det+'</small></div>'+chip+'<div class="amt">'+a+'</div></div>'
-    }).join('')
+      const a=r.kind!=='cut'?'<span style="color:#aaa3c2">-</span>':(r.amount==null?'<span style="color:#e5484d">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<small>('+r.exact+')</small>':''))
+      return '<div class="r'+(r.kind==='cut'?'':' muted')+'">'+avatar(r)+'<div class="mid"><div class="n">'+esc(r.name||r.uid)+'</div><div class="m">'+hm(r.t)+' น.'+(r.username?' · @'+esc(r.username):'')+'</div><div class="d">ID '+r.uid+' · '+det+'</div></div><div class="right"><div class="amt">'+a+'</div>'+chip+'</div></div>'
+    }).join('')+'</div>'
   }).join('')
+}
+async function loadAvatars(){
+  const ids=[...new Set(ROWS.map(r=>r.uid))].filter(u=>u&&!(u in AV)).slice(0,100)
+  if(!ids.length)return
+  try{const r=await fetch('/api/members/users?token='+encodeURIComponent(TOKEN)+'&ids='+ids.join(','));if(!r.ok)return;const j=await r.json()
+    for(const u of ids){const x=j[u]||{};AV[u]=x.avatar||''}render()}catch(_){}
 }
 async function load(){
   try{
@@ -2412,11 +2452,10 @@ async function load(){
     document.getElementById('cPlus').textContent=R(sum(r=>r.method!=='group'))
     document.getElementById('cMonth').textContent=R(sum(r=>dkey(r.t).slice(0,7)===mk))
     const sn=document.getElementById('sinceNote')
-    sn.style.display='block'
-    sn.textContent=j.since&&!ROWS.every(r=>r.method==='group'||r.manual)?('ตัดยอดรายคน เริ่มจดตั้งแต่ '+dlabel(dkey(j.since))+' · ก่อนหน้านั้นเว็บไม่ได้เก็บยอดไว้'):'ตัดยอดรายคน จะเริ่มขึ้นในหน้านี้ตั้งแต่ครั้งต่อไปที่ตั้งวันตัดยอด · ก่อนหน้านี้เว็บไม่ได้เก็บยอดไว้'
+    if(!j.since){sn.style.display='block';sn.textContent='ตัดยอดรายคนจะเริ่มขึ้นในหน้านี้ตั้งแต่ครั้งต่อไปที่ตั้งวันตัดยอด'}else sn.style.display='none'
     document.getElementById('status').textContent=''
-    render()
-  }catch(e){document.getElementById('status').className='status err';document.getElementById('status').textContent='โหลดไม่สำเร็จ: '+e.message}
+    render();loadAvatars()
+  }catch(e){const st=document.getElementById('status');st.className='status err';st.textContent='โหลดไม่สำเร็จ: '+e.message}
 }
 load()
 </script></body></html>"""

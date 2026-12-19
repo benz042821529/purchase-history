@@ -2966,7 +2966,7 @@ input[type=text]::placeholder{color:#bbb}
     </div>
     <div class="date-row" style="margin-top:10px">
       <div class="fg" style="flex:1;min-width:200px"><label>ค้นหาชื่อ / User ID</label><input type="text" id="nameSearch" placeholder="พิมพ์ชื่อหรือ User ID..." oninput="filterListByName()"></div>
-      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button> <a class="qbtn" id="payoutLink" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#e9fbf1;border-color:#9fe0bd;color:#1e9e5a">💸 หน้าจ่ายโร</a> <a class="qbtn" id="membersLink" href="#" onclick="this.href='/members/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#eef4ff;border-color:#b9cffb;color:#3a6fd8">👥 สมาชิกกลุ่ม</a> <a class="qbtn" id="payHistLink" href="#" onclick="this.href='/payhistory/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#fff4e0;border-color:#f6d2a2;color:#c77700">📜 ประวัติคืนโร</a></div>
+      <div class="qrow" style="align-self:flex-end"><button class="qbtn" id="xlsxBtn" onclick="downloadSheet()">⬇️ ดาวน์โหลดไฟล์ตัดยอด (.xlsx)</button> <a class="qbtn" id="payoutLink" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#e9fbf1;border-color:#9fe0bd;color:#1e9e5a">💸 หน้าจ่ายโร</a> <a class="qbtn" id="membersLink" href="#" onclick="this.href='/members/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#eef4ff;border-color:#b9cffb;color:#3a6fd8">👥 สมาชิกกลุ่ม</a> <a class="qbtn" id="payHistLink" href="#" onclick="this.href='/payhistory/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="text-decoration:none;background:#fff4e0;border-color:#f6d2a2;color:#c77700">📜 ประวัติคืนโร</a> <a class="qbtn" id="plusChip" href="#" onclick="this.href='/payout/'+encodeURIComponent(TOKEN)" target="_blank" rel="noopener" style="display:none;text-decoration:none;background:#f3eeff;border-color:#d6c8fb;color:#7c3aed" title="ลิมิตโอนโรผ่าน Roblox Plus วันนี้"></a></div>
     </div>
     <div class="qrow" id="stFilterRow" style="margin-top:10px">
       <button class="qbtn active" data-st="all" onclick="setStFilter('all')">ทั้งหมด</button>
@@ -3396,6 +3396,12 @@ window.addEventListener('DOMContentLoaded',()=>{
   if(m){openDetail(Number(m[1]),'ID '+m[1])}
   else{loadList()}
 })
+</script>
+<script>
+(function(){async function plusChip(){try{const r=await fetch('/api/plus/limit');if(!r.ok)return;const j=await r.json();const el=document.getElementById('plusChip');if(!el||!j.has)return
+const n=j.canSend,c=n<=0?'#d6336c':(n<1000?'#c77700':'#7c3aed');el.style.display='';el.style.color=c
+el.textContent=n<=0?'💜 Plus: เต็มแล้ว':'💜 Plus ส่งได้อีก R$ '+Number(n).toLocaleString('en-US')}catch(e){}}
+plusChip();setInterval(plusChip,60000);document.addEventListener('ph-synced',()=>setTimeout(plusChip,800))})();
 </script>
 </body>
 </html>"""

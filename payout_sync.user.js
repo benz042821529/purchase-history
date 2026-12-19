@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         รวมมิจ · ดักยอดจ่ายโรจากกลุ่ม → เว็บค่าคอม
 // @namespace    purchase-history-nnlr
-// @version      1.6
+// @version      1.7
 // @description  เปิดหน้า Payouts / Transactions ใน Creator Hub แล้วส่งรายการคืนโร (จ่ายจากกลุ่ม + โอนผ่าน Roblox Plus) ไปรอกดยืนยันตัดยอดในเว็บค่าคอม
 // @match        https://create.roblox.com/dashboard/group/payouts*
 // @match        https://create.roblox.com/dashboard/transactions*
 // @match        https://www.roblox.com/transactions*
 // @match        https://purchase-history-nnlr.onrender.com/payout/*
+// @match        https://purchase-history-nnlr.onrender.com/commission/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue

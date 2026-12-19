@@ -2474,7 +2474,7 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
   <div class="step"><b>2</b>ไปที่ <a href="https://create.roblox.com/dashboard/group/payouts" target="_blank" rel="noopener">Creator Hub → Payouts</a> → Send Robux → <u>Upload .csv</u> → ตรวจแล้วยืนยัน</div>
   <div class="step"><b>3</b>ส่งสำเร็จแล้ว กลับมาที่ <u>ประวัติ</u> ด้านล่าง กด <u>✓ จ่ายแล้ว ตัดยอด</u></div>
 </div>
-<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการคืนโร (จ่ายจากกลุ่ม + โอนผ่าน Roblox Plus) แล้วขึ้นในกล่อง 🔔 รอยืนยันตัดยอด ด้านบน (ตรงกับไฟล์จ่ายโร หรือส่งเองยอดใกล้เคียงยอดค้าง) · กด ✓ ถึงจะตัดยอด · ส่งให้คนที่ไม่ใช่ลูกค้า = ไม่สนใจ</div>
+<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้านี้ค้างไว้ใน Safari (หรือหน้า Creator Hub → Payouts) · สคริปต์ดึงจาก Roblox ทุก 1 นาที · เว็บจะเห็นรายการคืนโร (จ่ายจากกลุ่ม + โอนผ่าน Roblox Plus) แล้วขึ้นในกล่อง 🔔 รอยืนยันตัดยอด ด้านบน (ตรงกับไฟล์จ่ายโร หรือส่งเองยอดใกล้เคียงยอดค้าง) · กด ✓ ถึงจะตัดยอด · ส่งให้คนที่ไม่ใช่ลูกค้า = ไม่สนใจ</div>
 <div class="box"><h2>✅ พร้อมจ่าย <span class="muted">(ยังไม่ได้ตัดยอด · อยู่กลุ่มครบ 15 วัน · ยอดปัดเศษลง)</span></h2>
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>
@@ -2541,10 +2541,11 @@ async function load(){
     renderCards();renderReady();renderHistory();renderWaiting();setStatus('อัปเดตล่าสุด '+new Date().toLocaleTimeString())
   }catch(e){setStatus('โหลดไม่สำเร็จ: '+e.message,'err')}
 }
+let _phT=0;document.addEventListener('ph-synced',()=>{clearTimeout(_phT);_phT=setTimeout(()=>{loadPending();loadPlus()},800)})
 async function loadPlus(){
   try{
     const j=await api('/api/plus/limit').then(r=>r.json());const el=document.getElementById('plusBox');el.style.display='block'
-    if(!j.has){el.innerHTML='<h2>💜 ลิมิตส่งโร Roblox Plus</h2><div class="muted">ยังไม่มีข้อมูล · เปิดหน้า Creator Hub → Payouts (มีสคริปต์ v1.4) แล้วเว็บจะอัปเดตเอง</div>';return}
+    if(!j.has){el.innerHTML='<h2>💜 ลิมิตส่งโร Roblox Plus</h2><div class="muted">ยังไม่มีข้อมูล · ติดตั้งสคริปต์ v1.5 แล้วเปิดหน้านี้ใน Safari (ล็อกอิน roblox.com ไว้) เว็บจะดึงจาก Roblox เอง</div>';return}
     const pct=Math.min(100,Math.round(j.used30/j.monthLimit*100)),full=j.canSend<=0
     const col=full?'#d6336c':(j.canSend<1000?'#c77700':'#1e9e5a')
     let note=''

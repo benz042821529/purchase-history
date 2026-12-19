@@ -2663,6 +2663,16 @@ h1{font-size:26px;font-weight:800;letter-spacing:.2px}
 .chip{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700}
 .chip.group{background:#e2f6ec;color:var(--green)}.chip.plus{background:#efe9ff;color:var(--violet)}.chip.back{background:#f0eff4;color:#8f8aa3}
 .r.muted{opacity:.65}
+/* (แยกสีให้ชัด) แถบสีซ้าย + พื้นอ่อน ตามประเภท */
+.r{border-left:6px solid transparent}
+.r.tg{border-left-color:#16a36a;background:#f3fbf7}.r.tg .amt{color:#12864f}
+.r.tp{border-left-color:#7c5cff;background:#f6f3ff}.r.tp .amt{color:#6a45f0}
+.r.tw{border-left-color:#f0a020;background:#fff8ec;opacity:1}
+.r.tu{border-left-color:#c9c4d8;background:repeating-linear-gradient(135deg,#fafafc 0 10px,#f3f2f7 10px 20px);opacity:.8}
+.r.tb{border-left-color:#c9c4d8}
+.chip{font-size:11px;padding:3px 9px}
+.chip.group{background:#16a36a;color:#fff}.chip.plus{background:#7c5cff;color:#fff}
+.chip.wait{background:#f0a020;color:#fff}.chip.none{background:#fff;color:#8f8aa3;border:1px dashed #b9b3cc}
 .empty{text-align:center;color:var(--sub);padding:40px 10px;font-size:14px}
 .empty div{font-size:34px;margin-bottom:6px}
 @media(max-width:640px){
@@ -2728,14 +2738,16 @@ function render(){
   el.innerHTML=order.map(k=>{
     const rs=days[k],tot=rs.reduce((a,r)=>a+amtOf(r),0),n=rs.filter(r=>r.kind==='cut').length
     return '<div class="day"><b>'+dlabel(k)+'</b><span>'+n+' คน · '+R(tot)+'</span></div><div class="list">'+rs.map(r=>{
-      const chip=r.kind==='pending'?'<span class="chip back" style="background:#fff1dc;color:#c77700">รอยืนยันตัดยอด</span>':r.kind==='unmatched'?'<span class="chip back">ส่งเอง · ไม่ได้ตัดยอด</span>':r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
+      const how=r.method==='plus'?'Roblox Plus':'ส่งเองในหน้า Payouts'
+      const chip=r.kind==='pending'?'<span class="chip wait">⏳ รอยืนยันตัดยอด</span>':r.kind==='unmatched'?'<span class="chip none">✕ ไม่นับ · '+how+'</span>':r.method==='group'?'<span class="chip group">🟢 ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">🟣 ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
+      const tcls=r.kind==='pending'?' tw':r.kind==='unmatched'?' tu':r.kind!=='cut'?' tb':(r.method==='group'?' tg':' tp')
       let det=''
       if(r.method==='group')det=r.ref?'ชุดจ่าย '+esc(r.ref):''
       else if(r.kind==='cut')det=(r.from?'ยอดหลัง '+fcut(r.from):'ยอดทั้งหมด')+' → '+fcut(r.to)+(r.count?' · '+r.count+' ชิ้น':'')
       else det=(r.from?fcut(r.from):'-')+' → '+(r.to?fcut(r.to):'ไม่มี')
       if(r.note)det+=(det?' · ':'')+esc(r.note)
       const a=r.kind==='pending'?'<span style="color:#e08a00">'+R(r.amount)+'</span><small>รอยืนยัน</small>':r.kind==='unmatched'?'<span style="color:#aaa3c2">'+R(r.amount)+'</span><small>ไม่นับ</small>':r.kind!=='cut'?'<span style="color:#aaa3c2">-</span>':(r.amount==null?'<span style="color:#e5484d">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<small>('+r.exact+')</small>':''))
-      return '<div class="r'+(r.kind==='cut'?'':' muted')+'">'+avatar(r)+'<div class="mid"><div class="n">'+esc(r.name||r.uid)+'</div><div class="m">'+hm(r.t)+' น.'+(r.username?' · @'+esc(r.username):'')+'</div><div class="d">ID '+r.uid+' · '+det+'</div></div><div class="right"><div class="amt">'+a+'</div>'+chip+'</div></div>'
+      return '<div class="r'+tcls+(r.kind==='cut'||r.kind==='pending'?'':' muted')+'">'+avatar(r)+'<div class="mid"><div class="n">'+esc(r.name||r.uid)+'</div><div class="m">'+hm(r.t)+' น.'+(r.username?' · @'+esc(r.username):'')+'</div><div class="d">ID '+r.uid+' · '+det+'</div></div><div class="right"><div class="amt">'+a+'</div>'+chip+'</div></div>'
     }).join('')+'</div>'
   }).join('')
 }

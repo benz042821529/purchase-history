@@ -3316,6 +3316,30 @@ import admin as ADM  # (2026-12-11) แผงแอดมินบนเว็�
 import members as MB  # (2026-12-16) หน้าสมาชิกกลุ่ม + วันที่เข้ากลุ่มจาก Roblox: /members/<token> (รหัสเว็บ)
 ADM.setup((next((v for k, v in os.environ.items() if k.lower() == "adminpanel" and v.strip()), "") or os.environ.get("ROBLOX_API_KEY") or "").strip() or API_KEY, UNIVERSE_ID, OWNER_ID)  # key ใหม่บน Render ชื่อ adminpanel
 MB.setup([(next((v for k, v in os.environ.items() if k.lower() == "adminpanel" and v.strip()), "") or ""), os.environ.get("ROBLOX_API_KEY") or "", API_KEY], GROUP_ID)
+
+# (2026-12-19) ธีมรวมทุกหน้า (web_theme.css) · ใส่ท้าย <head> ทับสไตล์เดิมอย่างเดียว ไม่แตะการทำงานของหน้า
+# หน้าแผงแอดมิน / ดูชุดผู้เล่น / ประวัติคืนโร มีธีมของตัวเองอยู่แล้ว ไม่ใส่ซ้ำ
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_theme.css"), encoding="utf-8") as _f:
+        THEME_CSS = _f.read()
+except Exception as _e:
+    print(f"[theme] {_e}")
+    THEME_CSS = ""
+
+
+def apply_theme(html, extra=""):
+    if not THEME_CSS or "</head>" not in html:
+        return html
+    tag = '<meta name="theme-color" content="#7c5cff"><style id="webTheme">' + THEME_CSS + extra + "</style>"
+    return html.replace("</head>", tag + "</head>", 1)
+
+
+HTML = apply_theme(HTML)
+ALL_HTML = apply_theme(ALL_HTML)
+PAYOUT_HTML = apply_theme(PAYOUT_HTML)
+COMMISSION_HTML = apply_theme(COMMISSION_HTML)
+INSPECT_HTML = apply_theme(INSPECT_HTML)
+MB.MEMBERS_HTML = apply_theme(MB.MEMBERS_HTML, "@media(max-width:640px){table th:nth-child(2),table td:nth-child(2),table th:nth-child(4),table td:nth-child(4){display:none}}")
 FO.init(roblox_get=roblox_get, fetch_item_details=fetch_item_details, base=BASE,
         cache_get=cache_get, cache_set=cache_set, catalog_batch=catalog_items_batch)
 

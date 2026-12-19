@@ -1,0 +1,72 @@
+/* (2026-12-19) ธีมรวมทุกหน้า: ม่วง-ชมพูพาสเทล · อ่านง่าย · รองรับมือถือ (ทับสไตล์เดิมอย่างเดียว ไม่แตะการทำงาน) */
+:root{--th-violet:#7c5cff;--th-pink:#ff6fae;--th-ink:#1f1a33;--th-sub:#8a84a3;--th-line:#ece8f7;--th-card:#fff;--th-bg:#f5f3fc}
+html{background:var(--th-bg)}
+body{background:radial-gradient(1200px 380px at 15% -60px,#e6ddff 0,rgba(230,221,255,0) 70%),radial-gradient(900px 320px at 95% -80px,#ffe0ee 0,rgba(255,224,238,0) 70%),var(--th-bg) no-repeat!important;background-attachment:scroll!important;color:var(--th-ink)!important;font-family:'Segoe UI',-apple-system,'Noto Sans Thai',sans-serif!important;-webkit-font-smoothing:antialiased}
+h1{font-weight:800!important;letter-spacing:.2px;color:#2b2163!important}
+h1::after{content:'';display:block;width:46px;height:4px;border-radius:4px;margin-top:6px;background:linear-gradient(90deg,#7c5cff,#ff6fae)}
+h2{color:var(--th-ink)}
+.sub{color:var(--th-sub)!important;line-height:1.55}
+/* การ์ด / กล่อง */
+.card,.stat,.box,.step,.psCard,.batch{border-radius:16px!important;box-shadow:0 6px 22px rgba(90,70,170,.08)!important}
+.card,.stat,.box,.step{border-color:transparent!important;background:var(--th-card)}
+.stat .lbl,.card .l{color:var(--th-sub)!important;text-transform:none!important;letter-spacing:0!important;font-size:12px!important}
+.stat .val{color:var(--th-violet)}
+.batch{border:1px solid var(--th-line)!important;background:#fff}
+/* ตาราง */
+table{border-spacing:0 6px}
+thead th,th{color:#a39dbd!important}
+tbody tr{box-shadow:0 2px 10px rgba(90,70,170,.06)!important}
+tbody tr.clickable:hover,tbody tr:hover{box-shadow:0 4px 16px rgba(124,92,255,.16)!important}
+td{border-color:var(--th-line)!important}
+td:first-child{border-radius:12px 0 0 12px!important}
+td:last-child{border-radius:0 12px 12px 0!important}
+.box table td,.box table th{border-radius:0!important}
+.box tbody tr{box-shadow:none!important}
+.tbl-wrap{-webkit-overflow-scrolling:touch}
+/* ปุ่ม */
+.btn,.searchBtn,#listSearchBtn{background:linear-gradient(135deg,#7c5cff,#a35cff)!important;border-color:transparent!important;color:#fff!important;border-radius:12px!important;box-shadow:0 4px 12px rgba(124,92,255,.28);transition:transform .08s}
+.btn:active{transform:scale(.97)}
+.btn:disabled{background:#cfcbe0!important;box-shadow:none}
+.btn.green{background:linear-gradient(135deg,#19b26b,#22c58a)!important;box-shadow:0 4px 12px rgba(25,178,107,.25)}
+.btn.ghost,.btn.red{background:#fff!important;box-shadow:none}
+.qbtn,.back,a.back{border-radius:999px!important;border:1.5px solid var(--th-line)!important;background:#fff;color:#5b4fa0;font-weight:700;box-shadow:0 2px 8px rgba(90,70,170,.06)}
+.qbtn:hover,.back:hover{border-color:var(--th-violet)!important;color:var(--th-violet)}
+.qbtn.active,.qbtn.on,.tab.active,.tab.on{background:var(--th-violet)!important;border-color:var(--th-violet)!important;color:#fff!important}
+.rbtn2{border-radius:999px!important}
+.rbtn2.view{background:var(--th-violet)!important;border-color:var(--th-violet)!important}
+/* ช่องกรอก */
+input,select,textarea{border-radius:12px!important;border:1.5px solid var(--th-line)!important;background:#fff;outline:none;transition:box-shadow .12s,border-color .12s}
+input[type=checkbox],input[type=radio]{border-radius:4px!important;accent-color:var(--th-violet)}
+input:focus,select:focus,textarea:focus{border-color:var(--th-violet)!important;box-shadow:0 0 0 3px rgba(124,92,255,.15)!important}
+a{color:#6a4cf5}
+.status{color:var(--th-sub)}
+/* หน้าใส่รหัส (หน้าแรก) */
+#loginOverlay{background:linear-gradient(135deg,#efe9ff,#ffe6f1)!important}
+.login-card{border-radius:20px!important;box-shadow:0 12px 40px rgba(90,70,170,.16)!important;border:none!important}
+.login-card h2{color:#2b2163!important}
+.login-btn{background:linear-gradient(135deg,#7c5cff,#a35cff)!important;border-radius:12px!important;box-shadow:0 4px 12px rgba(124,92,255,.28)}
+.card-title{color:#a39dbd!important;letter-spacing:.3px!important}
+/* มือถือ */
+@media(max-width:640px){
+  body{padding-left:10px!important;padding-right:10px!important;padding-top:16px!important}
+  h1{font-size:21px!important}
+  .sub{font-size:12px!important;margin-bottom:14px!important}
+  .stats{display:grid!important;grid-template-columns:1fr 1fr;gap:8px!important}
+  .stat{min-width:0!important;padding:12px 8px!important}
+  .stat .val{font-size:18px!important;word-break:break-word}
+  .cards{grid-template-columns:1fr 1fr!important;gap:8px!important}
+  .card{padding:12px!important;min-width:0}
+  .card .v{font-size:18px!important}
+  .steps{flex-direction:column}
+  .step{min-width:0!important}
+  .box{padding:12px!important}
+  table{font-size:12.5px!important}
+  td{padding:9px 10px!important}
+  thead th,th{padding:6px 10px!important}
+  input,select,textarea{font-size:16px!important}
+  .btn{padding:11px 16px!important}
+  .qrow,.row{gap:6px!important;flex-wrap:wrap!important}
+  a.back{float:none!important;display:inline-block;margin-bottom:10px}
+  .tbl-wrap>table:not(#listTbl):not(#detailTbl){min-width:560px}
+  .search-row{flex-wrap:wrap}.search-row input{min-width:0}
+}

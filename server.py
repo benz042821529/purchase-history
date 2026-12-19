@@ -2398,6 +2398,13 @@ td.num{font-weight:700;white-space:nowrap}
 details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
 .muted{color:#999;font-size:12px}
 .empty{color:#999;font-size:13px;padding:10px 0}
+.cfm{border:1.5px solid #f6e2c2;background:#fffaf2;border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.cfmTop{display:flex;align-items:center;gap:10px}.cfmAv{width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0;background:#eee}
+.cfmIni{display:flex;align-items:center;justify-content:center;background:#7c5cff;color:#fff;font-weight:800}
+.cfmWho{flex:1;min-width:0}.cfmWho b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cfmWho small{color:#999;font-size:11px}
+.cfmAmt{font-size:20px;font-weight:800;color:#1e9e5a;white-space:nowrap}
+.cfmInfo{font-size:12px;color:#666;margin:8px 0 10px;line-height:1.6}
+.cfmBtns{display:flex;gap:8px;flex-wrap:wrap}.cfmBtns .btn{flex:1;min-width:140px}
 </style></head><body><div class="wrap">
 <a class="back" href="#" id="backLink">← หน้าค่าคอม</a>
 <h1>💸 จ่ายโรค่าคอม</h1>
@@ -2481,7 +2488,12 @@ async function loadPending(){
   try{
     const j=await api('/api/payout/pending').then(r=>r.json());const rows=j.rows||[]
     const box=document.getElementById('confirmBox');box.style.display=rows.length?'block':'none'
-    document.getElementById('confirmList').innerHTML='<table><tr><th>ผู้เล่น</th><th>ยอดที่ส่ง</th><th>จ่ายเมื่อ</th><th>เหตุผล</th><th></th></tr>'+rows.map(r=>`<tr><td>${who(r)}</td><td class="num">${R(r.amount)}</td><td>${fmtTs(r.at)}</td><td class="muted">${esc(r.why||'')}${r.plan&&r.plan.type==='manual'?' · ตัดยอดถึง '+esc(r.plan.to.replace('T',' ').slice(0,16)):''}</td><td style="white-space:nowrap"><button class="btn green sm" onclick="confirmPay('${esc(r.key)}',true)">✓ ยืนยันตัดยอด</button> <button class="btn ghost sm" onclick="confirmPay('${esc(r.key)}',false)">✗ ไม่ใช่</button></td></tr>`).join('')+'</table>'
+    const AVM={};for(const l of [PV&&PV.ready,PV&&PV.waiting,PV&&PV.notInGroup,PV&&PV.inBatch])for(const x of (l||[]))if(x.avatar)AVM[x.uid]=x.avatar
+    document.getElementById('confirmList').innerHTML=rows.map(r=>{const av=AVM[r.uid]||r.avatar||'';const ini=esc((String(r.name||'?').trim()[0]||'?').toUpperCase())
+      const how=r.plan&&r.plan.type==='batch'?'<span class="chip s">ไฟล์จ่ายโร</span>':(r.method==='plus'?'<span class="chip" style="background:#efe9ff;color:#7c3aed">Roblox Plus</span>':'<span class="chip p">ส่งเองในหน้า Payouts</span>')
+      return `<div class="cfm"><div class="cfmTop">${av?`<img class="cfmAv" src="${esc(av)}" alt="">`:`<div class="cfmAv cfmIni">${ini}</div>`}<div class="cfmWho"><b>${esc(r.name)}</b><small>${r.username?'@'+esc(r.username)+' · ':''}ID ${r.uid}</small></div><div class="cfmAmt">${R(r.amount)}</div></div>`+
+        `<div class="cfmInfo">${how} <span>จ่ายเมื่อ ${fmtTs(r.at)}</span>${r.plan&&r.plan.type==='manual'?' · <span>ตัดยอดถึง '+esc(r.plan.to.replace('T',' ').slice(0,16))+'</span>':''}<div class="muted" style="margin-top:3px">${esc(r.why||'')}</div></div>`+
+        `<div class="cfmBtns"><button class="btn green sm" onclick="confirmPay('${esc(r.key)}',true)">✓ ยืนยันตัดยอด</button><button class="btn ghost sm" onclick="confirmPay('${esc(r.key)}',false)">✗ ไม่ใช่การคืนโร</button></div></div>`}).join('')
   }catch(e){console.warn(e)}
 }
 async function confirmPay(key,ok){

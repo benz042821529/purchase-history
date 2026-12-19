@@ -1553,6 +1553,7 @@ def record_manual_cutoff(uid, old_cut, new_cut):
 # ไม่ตรงไฟล์ (ส่งเองในหน้า Payouts) = บันทึกเข้าประวัติคืนโรอย่างเดียว ไม่เปลี่ยนวันตัดยอด · กันซ้ำด้วย id ของรายการ
 GROUP_SENDS_FILE = "group_sends.json"
 OWNER_NAMES = {"tangsan", "tungsansl"}
+SYNC_OVER_MAX = 5  # ส่งเกินยอดค้างได้ไม่เกินกี่โรถึงจะนับเป็นการคืนโรแล้วตัดยอดให้
 SYNC_RE = __import__("re").compile(r"([^,]+?)\s*\((\d+)\)")
 
 
@@ -1625,6 +1626,10 @@ def payout_sync(entries):
                 new_seen[key] = {"batch": bt["id"], "uid": r.get("uid")}
             else:
                 b = by_name.get(name.lower()) or {}
+                if not b:
+                    # (2026-12-19) ไม่ใช่ลูกค้าในเว็บค่าคอม (เช่น ส่งให้เพื่อน) = ไม่เกี่ยว ไม่บันทึก ไม่ตัดยอด
+                    new_seen[key] = {"skip": "not_buyer"}
+                    continue
                 rec = {"at": at, "name": b.get("displayName") or name, "username": b.get("username") or "",
                        "uid": b.get("userId"), "amount": amt, "desc": str(ent.get("desc"))[:300]}
                 new_seen[key] = rec
@@ -1652,13 +1657,19 @@ def payout_sync(entries):
                 base = sum((e.get("p") or 0) for e in ents if entry_earns_commission(e))
                 owed = buyer_share(round(base * COMMISSION_RATE, 2))
                 rec["owed"] = owed
-                if amt + 0.0001 >= math.floor(owed):
+                # (2026-12-19) ตัดยอดเฉพาะยอดที่ "ใกล้เคียงยอดค้าง" (ไม่น้อยกว่า และเกินได้ไม่เกิน 5 โร)
+                #   ส่งให้เพื่อนที่เป็นลูกค้าด้วยยอดอื่นๆ (เช่น ให้เล่นๆ) จะไม่ไปตัดยอดของเขา
+                if math.floor(owed) <= 0:
+                    rec["cut"] = "no"; rec["why"] = "ไม่มียอดค้าง"
+                elif math.floor(owed) <= amt <= math.floor(owed) + SYNC_OVER_MAX:
                     to_str = datetime.datetime.fromtimestamp(at, TZ_TH).strftime("%Y-%m-%dT%H:%M:%S")
                     updates[uid] = to_str
                     rec["cut"] = "yes"; rec["to"] = to_str
                     settled.append({"name": rec["name"], "amount": amt, "batch": None})
-                else:
+                elif amt < math.floor(owed):
                     rec["cut"] = "no"; rec["why"] = f"จ่ายน้อยกว่ายอดค้าง ({owed})"
+                else:
+                    rec["cut"] = "no"; rec["why"] = f"ยอดไม่ตรงยอดค้าง ({owed}) · อาจไม่ใช่การคืนโร"
         if updates:
             try:
                 save_cutoffs_bulk(updates)
@@ -1724,7 +1735,7 @@ def payout_history():
     for k, g in gs.items():
         if not isinstance(g, dict) or "amount" not in g:
             continue
-        rows.append({"t": g.get("at") or 0, "method": "group", "kind": "cut", "uid": g.get("uid") or 0,
+        rows.append({"t": g.get("at") or 0, "method": "group", "kind": "cut" if g.get("cut") == "yes" else "unmatched", "uid": g.get("uid") or 0,
                      "name": g.get("name"), "username": g.get("username") or "", "amount": g.get("amount"),
                      "exact": g.get("amount"), "ref": None,
                      "note": ("ส่งเองในหน้า Payouts · ตัดยอดให้แล้ว" if g.get("cut") == "yes"
@@ -2582,13 +2593,13 @@ function render(){
   el.innerHTML=order.map(k=>{
     const rs=days[k],tot=rs.reduce((a,r)=>a+amtOf(r),0),n=rs.filter(r=>r.kind==='cut').length
     return '<div class="day"><b>'+dlabel(k)+'</b><span>'+n+' คน · '+R(tot)+'</span></div><div class="list">'+rs.map(r=>{
-      const chip=r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
+      const chip=r.kind==='unmatched'?'<span class="chip back">ส่งเอง · ไม่ได้ตัดยอด</span>':r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
       let det=''
       if(r.method==='group')det=r.ref?'ชุดจ่าย '+esc(r.ref):''
       else if(r.kind==='cut')det=(r.from?'ยอดหลัง '+fcut(r.from):'ยอดทั้งหมด')+' → '+fcut(r.to)+(r.count?' · '+r.count+' ชิ้น':'')
       else det=(r.from?fcut(r.from):'-')+' → '+(r.to?fcut(r.to):'ไม่มี')
       if(r.note)det+=(det?' · ':'')+esc(r.note)
-      const a=r.kind!=='cut'?'<span style="color:#aaa3c2">-</span>':(r.amount==null?'<span style="color:#e5484d">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<small>('+r.exact+')</small>':''))
+      const a=r.kind==='unmatched'?'<span style="color:#aaa3c2">'+R(r.amount)+'</span><small>ไม่นับ</small>':r.kind!=='cut'?'<span style="color:#aaa3c2">-</span>':(r.amount==null?'<span style="color:#e5484d">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<small>('+r.exact+')</small>':''))
       return '<div class="r'+(r.kind==='cut'?'':' muted')+'">'+avatar(r)+'<div class="mid"><div class="n">'+esc(r.name||r.uid)+'</div><div class="m">'+hm(r.t)+' น.'+(r.username?' · @'+esc(r.username):'')+'</div><div class="d">ID '+r.uid+' · '+det+'</div></div><div class="right"><div class="amt">'+a+'</div>'+chip+'</div></div>'
     }).join('')+'</div>'
   }).join('')

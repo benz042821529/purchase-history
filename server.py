@@ -2558,7 +2558,7 @@ async function loadPlus(){
     const sug=ready.length?`<div style="margin-top:10px;font-size:13px;line-height:1.7">${fit.length?`✅ <b>ส่ง Plus ได้เลย (${fit.length} คน · รวม ${R(fit.reduce((s,r)=>s+Math.floor(r.amount),0))}):</b> ${fit.map(nm).join(' · ')}`:'✅ ตอนนี้ไม่มีใครในรายการพร้อมจ่ายที่ส่ง Plus ได้พอดีลิมิต'}${rest.length?`<br>🏦 <b>เกินลิมิต ใช้โรกลุ่มแทน (${rest.length} คน):</b> ${rest.map(nm).join(' · ')}`:''}</div>`:''
     const rels=(j.releases||[]).slice(0,4).map(x=>`<li>${fmtTs(x.at)} → ได้คืน <b>${R(x.amount)}</b></li>`).join('')
     el.innerHTML=`<h2>💜 ลิมิตส่งโร Roblox Plus <span class="muted" style="font-weight:600">(30 วันล่าสุด · อัปเดต ${fmtTs(j.updatedAt)})</span></h2>
-<div class="plusRow"><div><div class="muted">ส่งได้อีก</div><div class="plusBig" style="color:${col}">${R(j.canSend)}</div>
+<div class="plusRow"><div><div class="muted">วันนี้ส่งผ่าน Plus ได้อีก <span style="font-size:11px">(คิดทั้งลิมิตวันละ 5,000 และ 30 วัน 10,000 แล้ว)</span></div><div class="plusBig" style="color:${col}">${R(j.canSend)}</div>
 <div class="plusBar"><i style="width:${pct}%"></i></div><div class="muted">30 วัน: ส่งไป ${R(j.used30)} / ${R(j.monthLimit)} (เหลือ ${R(j.left30)}) · วันนี้: ${R(j.used24)} / ${R(j.dayLimit)} (เหลือ ${R(j.left24)})</div></div>
 ${rels?`<div><div class="muted">ลิมิตจะคืนมาเมื่อ</div><ul style="margin:6px 0 0 18px;padding:0;font-size:13px;line-height:1.7">${rels}</ul></div>`:''}</div>${note}${sug}`
   }catch(e){console.warn(e)}

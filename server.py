@@ -2556,7 +2556,11 @@ async function loadPlus(){
     for(const r of ready){const a=Math.floor(r.amount);if(a>0&&a<=cap){fit.push(r);cap-=a}else rest.push(r)}
     const nm=r=>`${esc(r.name||r.username||r.uid)} <b>${R(Math.floor(r.amount))}</b>`
     const sug=ready.length?`<div style="margin-top:10px;font-size:13px;line-height:1.7">${fit.length?`✅ <b>ส่ง Plus ได้เลย (${fit.length} คน · รวม ${R(fit.reduce((s,r)=>s+Math.floor(r.amount),0))}):</b> ${fit.map(nm).join(' · ')}`:'✅ ตอนนี้ไม่มีใครในรายการพร้อมจ่ายที่ส่ง Plus ได้พอดีลิมิต'}${rest.length?`<br>🏦 <b>เกินลิมิต ใช้โรกลุ่มแทน (${rest.length} คน):</b> ${rest.map(nm).join(' · ')}`:''}</div>`:''
-    const rels=(j.releases||[]).slice(0,4).map(x=>`<li>${fmtTs(x.at)} → ได้คืน <b>${R(x.amount)}</b></li>`).join('')
+    // รวมเป็นรายวัน + ยอดสะสม (ส่งได้รวมกี่โรภายในวันนั้น)
+    const byDay=[];let acc=j.canSend
+    for(const x of (j.releases||[])){const d=new Date(x.at*1000),k=d.toDateString();acc+=x.amount;const last=byDay[byDay.length-1]
+      if(last&&last.k===k){last.amt+=x.amount;last.acc=acc;last.at=x.at}else byDay.push({k,at:x.at,amt:x.amount,acc})}
+    const rels=byDay.slice(0,5).map(x=>`<li>ภายใน ${fmtTs(x.at)} → ได้คืน ${R(x.amt)} · <b>ส่งได้รวม ${R(Math.min(x.acc,j.monthLimit))}</b></li>`).join('')
     el.innerHTML=`<h2>💜 ลิมิตส่งโร Roblox Plus <span class="muted" style="font-weight:600">(30 วันล่าสุด · อัปเดต ${fmtTs(j.updatedAt)})</span></h2>
 <div class="plusRow"><div><div class="muted">วันนี้ส่งผ่าน Plus ได้อีก <span style="font-size:11px">(คิดทั้งลิมิตวันละ 5,000 และ 30 วัน 10,000 แล้ว)</span></div><div class="plusBig" style="color:${col}">${R(j.canSend)}</div>
 <div class="plusBar"><i style="width:${pct}%"></i></div><div class="muted">30 วัน: ส่งไป ${R(j.used30)} / ${R(j.monthLimit)} (เหลือ ${R(j.left30)}) · วันนี้: ${R(j.used24)} / ${R(j.dayLimit)} (เหลือ ${R(j.left24)})</div></div>

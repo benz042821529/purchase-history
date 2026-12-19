@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         รวมมิจ · ดักยอดจ่ายโรจากกลุ่ม → เว็บค่าคอม
 // @namespace    purchase-history-nnlr
-// @version      1.3
+// @version      1.4
 // @description  เปิดหน้า Payouts / Transactions ใน Creator Hub แล้วส่งรายการคืนโร (จ่ายจากกลุ่ม + โอนผ่าน Roblox Plus) ไปรอกดยืนยันตัดยอดในเว็บค่าคอม
 // @match        https://create.roblox.com/dashboard/group/payouts*
 // @match        https://create.roblox.com/dashboard/transactions*
+// @match        https://www.roblox.com/transactions*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -92,6 +93,34 @@
     return out;
   }
 
+  // (1.4) ลิมิตส่งโร Roblox Plus → บอกในเว็บว่าส่งได้อีกกี่โร
+  let lastLimit = 0;
+  async function syncLimit() {
+    if (Date.now() - lastLimit < 5 * 60e3) return;
+    lastLimit = Date.now();
+    const me = await (await fetch('https://users.roblox.com/v1/users/authenticated', { credentials: 'include' })).json();
+    if (!me || !me.id) return;
+    const tot = await (await fetch(`https://economy.roblox.com/v2/users/${me.id}/transaction-totals?timeFrame=Month&transactionType=summary`, { credentials: 'include' })).json();
+    const since = Date.now() - 31 * 86400e3;
+    const sends = []; let cursor = '';
+    for (let i = 0; i < 10; i++) {
+      const r = await fetch(`https://economy.roblox.com/v2/users/${me.id}/transactions?transactionType=CurrencyTransfer&limit=100` + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { credentials: 'include' });
+      if (!r.ok) break;
+      const j = await r.json(); let old = false;
+      for (const t of j.data || []) {
+        const at = Date.parse(t.created); if (at < since) { old = true; break; }
+        const d = t.details || {}; if (d.transferRole !== 'Sender') continue;
+        sends.push([Math.floor(at / 1000), Math.abs(Number(t.currency && t.currency.amount) || 0)]);
+      }
+      if (old || !j.nextPageCursor) break; cursor = j.nextPageCursor;
+    }
+    const pw = await password(); if (!pw) return;
+    xhr({ method: 'POST', url: SITE + '/api/plus/limit', data: JSON.stringify({ sent30: Math.abs(tot.outgoingRobuxTransferTotal || 0), sends }),
+      headers: { 'Content-Type': 'application/json', 'X-Password': pw },
+      onload: (res) => { let j = {}; try { j = JSON.parse(res.responseText); } catch (e) {}
+        if (res.status === 200 && j.has && j.canSend < 1000) toast('💜 Roblox Plus ส่งได้อีก ' + j.canSend.toLocaleString() + ' โร' + (j.canSend <= 0 ? ' (เต็มแล้ว)' : ''), j.canSend <= 0); } });
+  }
+
   let busy = false;
   async function sync(manual) {
     if (busy) return; busy = true;
@@ -116,6 +145,7 @@
     finally { busy = false; }
   }
 
+  setTimeout(() => { syncLimit().catch(() => {}); }, 1500);
   setTimeout(() => sync(true), 2500);
-  setInterval(() => { if (document.visibilityState === 'visible') sync(false); }, EVERY);
+  setInterval(() => { if (document.visibilityState === 'visible') { sync(false); syncLimit().catch(() => {}); } }, EVERY);
 })();

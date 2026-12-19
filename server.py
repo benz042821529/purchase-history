@@ -1690,6 +1690,60 @@ def payout_sync(entries):
     return {"pending": pending, "recorded": recorded, "skipped": skipped, "waiting": total_pending}
 
 
+# ---------- ลิมิตส่งโร Roblox Plus (10,000 / 30 วัน · 5,000 / วัน) ----------
+PLUS_LIMIT_FILE = "plus_limit.json"
+PLUS_MONTH, PLUS_DAY = 10000, 5000
+_plus_mem = {}
+
+
+def plus_limit_save(body):
+    sends = []
+    for x in (body.get("sends") or [])[:1000]:
+        try:
+            at, amt = int(x[0]), int(abs(float(x[1])))
+        except Exception:
+            continue
+        if at > 0 and amt > 0:
+            sends.append([at, amt])
+    now = int(time.time())
+    sends = sorted(s for s in sends if s[0] >= now - 31 * 86400)
+    list30 = sum(a for t, a in sends if t >= now - 30 * 86400)
+    try:
+        tot30 = int(abs(float(body.get("sent30") or 0)))
+    except Exception:
+        tot30 = 0
+    rec = {"updatedAt": now, "sends": sends, "extra": max(0, tot30 - list30), "sent30": tot30}
+    with _payout_lock:
+        _gist_request("PATCH", {"files": {PLUS_LIMIT_FILE: {"content": json.dumps(rec)}}})
+    _plus_mem["rec"] = rec
+    return plus_limit_view()
+
+
+def plus_limit_view():
+    rec = _plus_mem.get("rec")
+    if rec is None:
+        f = (_gist_request("GET").get("files") or {}).get(PLUS_LIMIT_FILE)
+        c = (f or {}).get("content", "").strip()
+        rec = json.loads(c) if c else {}
+        _plus_mem["rec"] = rec
+    if not rec:
+        return {"has": False, "monthLimit": PLUS_MONTH, "dayLimit": PLUS_DAY}
+    now = int(time.time())
+    sends = rec.get("sends") or []
+    win = [(t, a) for t, a in sends if t > now - 30 * 86400]
+    used30 = sum(a for _, a in win)
+    # ส่วนที่ดึงรายการไม่ครบ (ถ้ามี) นับไว้จนครบ 30 วันนับจากวันที่อัปเดต
+    extra = rec.get("extra") or 0
+    if extra and now - rec.get("updatedAt", now) < 30 * 86400:
+        used30 += extra
+    used24 = sum(a for t, a in sends if t > now - 86400)
+    releases = [{"at": t + 30 * 86400, "amount": a} for t, a in win][:8]
+    left30, left24 = max(0, PLUS_MONTH - used30), max(0, PLUS_DAY - used24)
+    return {"has": True, "updatedAt": rec.get("updatedAt"), "monthLimit": PLUS_MONTH, "dayLimit": PLUS_DAY,
+            "used30": used30, "left30": left30, "used24": used24, "left24": left24,
+            "canSend": min(left30, left24), "releases": releases}
+
+
 def payout_pending_list():
     gs = _read_group_sends()
     out = [dict(v, key=k) for k, v in gs.items() if isinstance(v, dict) and v.get("cut") == "pending"]
@@ -2405,12 +2459,15 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
 .cfmAmt{font-size:20px;font-weight:800;color:#1e9e5a;white-space:nowrap}
 .cfmInfo{font-size:12px;color:#666;margin:8px 0 10px;line-height:1.6}
 .cfmBtns{display:flex;gap:8px;flex-wrap:wrap}.cfmBtns .btn{flex:1;min-width:140px}
+.plusBar{height:12px;border-radius:99px;background:#eee8fb;overflow:hidden;margin:6px 0 4px}.plusBar>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#7c5cff,#e05ca8)}
+.plusBig{font-size:26px;font-weight:800}.plusRow{display:flex;gap:14px;flex-wrap:wrap}.plusRow>div{flex:1;min-width:200px}
 </style></head><body><div class="wrap">
 <a class="back" href="#" id="backLink">← หน้าค่าคอม</a>
 <h1>💸 จ่ายโรค่าคอม</h1>
 <div class="sub">สร้างไฟล์ → อัปโหลดในหน้า Payouts ของกลุ่ม → กลับมากด "จ่ายแล้ว ตัดยอด" · เว็บไม่ส่งโรเอง</div>
 <div class="status" id="status">กำลังโหลด...</div>
 <div class="box" id="confirmBox" style="display:none;border:2px solid #f6d2a2"><h2>🔔 รอยืนยันตัดยอด <span class="muted" style="font-weight:600">(ระบบเจอการคืนโรจากกลุ่มหรือ Roblox Plus · ยังไม่ได้ตัดยอด จนกว่าจะกด ✓)</span></h2><div id="confirmList"></div></div>
+<div class="box" id="plusBox" style="display:none"></div>
 <div class="cards" id="cards"></div>
 <div class="steps">
   <div class="step"><b>1</b>ติ๊กคนที่จะจ่าย แล้วกด <u>สร้างไฟล์จ่ายโร</u> จะได้ไฟล์ .csv</div>
@@ -2480,9 +2537,30 @@ async function load(){
     setStatus('กำลังโหลด...')
     const [a,b]=await Promise.all([api('/api/payout/preview').then(r=>r.json()),api('/api/payout/batches').then(r=>r.json())])
     PV=a;BATCHES=b.batches||[];SEL=new Set(PV.ready.map(r=>r.uid))
-    loadPending();
+    loadPending();loadPlus();
     renderCards();renderReady();renderHistory();renderWaiting();setStatus('อัปเดตล่าสุด '+new Date().toLocaleTimeString())
   }catch(e){setStatus('โหลดไม่สำเร็จ: '+e.message,'err')}
+}
+async function loadPlus(){
+  try{
+    const j=await api('/api/plus/limit').then(r=>r.json());const el=document.getElementById('plusBox');el.style.display='block'
+    if(!j.has){el.innerHTML='<h2>💜 ลิมิตส่งโร Roblox Plus</h2><div class="muted">ยังไม่มีข้อมูล · เปิดหน้า Creator Hub → Payouts (มีสคริปต์ v1.4) แล้วเว็บจะอัปเดตเอง</div>';return}
+    const pct=Math.min(100,Math.round(j.used30/j.monthLimit*100)),full=j.canSend<=0
+    const col=full?'#d6336c':(j.canSend<1000?'#c77700':'#1e9e5a')
+    let note=''
+    if(j.left30<=0||j.left24<=0){const rel=j.left30<=0?(j.releases||[])[0]:null
+      note=`<div style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#ffe9f0;color:#b02a5b;font-weight:700">⛔ ตอนนี้ส่งผ่าน Roblox Plus ไม่ได้แล้ว${rel?` · จะส่งได้อีก ${R(rel.amount)} วันที่ ${fmtTs(rel.at)}`:(j.left24<=0?' · ลิมิตรายวันเต็ม รอ 24 ชม.':'')} · ระหว่างนี้ใช้โรกลุ่มจ่ายแทน</div>`}
+    // แนะนำว่าคนไหนในรายการพร้อมจ่ายส่งผ่าน Plus ได้ไม่ติดลิมิต (ยอดมากก่อน)
+    const ready=((PV&&PV.ready)||[]).slice().sort((a,b)=>b.amount-a.amount);let cap=j.canSend;const fit=[],rest=[]
+    for(const r of ready){const a=Math.floor(r.amount);if(a>0&&a<=cap){fit.push(r);cap-=a}else rest.push(r)}
+    const nm=r=>`${esc(r.name||r.username||r.uid)} <b>${R(Math.floor(r.amount))}</b>`
+    const sug=ready.length?`<div style="margin-top:10px;font-size:13px;line-height:1.7">${fit.length?`✅ <b>ส่ง Plus ได้เลย (${fit.length} คน · รวม ${R(fit.reduce((s,r)=>s+Math.floor(r.amount),0))}):</b> ${fit.map(nm).join(' · ')}`:'✅ ตอนนี้ไม่มีใครในรายการพร้อมจ่ายที่ส่ง Plus ได้พอดีลิมิต'}${rest.length?`<br>🏦 <b>เกินลิมิต ใช้โรกลุ่มแทน (${rest.length} คน):</b> ${rest.map(nm).join(' · ')}`:''}</div>`:''
+    const rels=(j.releases||[]).slice(0,4).map(x=>`<li>${fmtTs(x.at)} → ได้คืน <b>${R(x.amount)}</b></li>`).join('')
+    el.innerHTML=`<h2>💜 ลิมิตส่งโร Roblox Plus <span class="muted" style="font-weight:600">(30 วันล่าสุด · อัปเดต ${fmtTs(j.updatedAt)})</span></h2>
+<div class="plusRow"><div><div class="muted">ส่งได้อีก</div><div class="plusBig" style="color:${col}">${R(j.canSend)}</div>
+<div class="plusBar"><i style="width:${pct}%"></i></div><div class="muted">30 วัน: ส่งไป ${R(j.used30)} / ${R(j.monthLimit)} (เหลือ ${R(j.left30)}) · วันนี้: ${R(j.used24)} / ${R(j.dayLimit)} (เหลือ ${R(j.left24)})</div></div>
+${rels?`<div><div class="muted">ลิมิตจะคืนมาเมื่อ</div><ul style="margin:6px 0 0 18px;padding:0;font-size:13px;line-height:1.7">${rels}</ul></div>`:''}</div>${note}${sug}`
+  }catch(e){console.warn(e)}
 }
 async function loadPending(){
   try{
@@ -3670,6 +3748,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 print(f"[payout confirm] {e}")
                 self._json(500, {"message": str(e)})
+        elif parsed.path == "/api/plus/limit":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            body = self._body(limit=200000)
+            try:
+                self._json(200, plus_limit_save(body if isinstance(body, dict) else {}))
+            except Exception as e:
+                print(f"[plus limit] {e}")
+                self._json(500, {"message": str(e)})
         elif parsed.path == "/api/payout/sync":
             if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
@@ -3952,6 +4039,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
+            return
+        if parsed.path == "/api/plus/limit":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            try:
+                self._json(200, plus_limit_view())
+            except Exception as e:
+                self._json(500, {"message": str(e)})
             return
         if parsed.path == "/api/payout/pending":
             if not self._check_auth():

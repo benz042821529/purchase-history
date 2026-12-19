@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         รวมมิจ · ดักยอดจ่ายโรจากกลุ่ม → เว็บค่าคอม
 // @namespace    purchase-history-nnlr
-// @version      1.2
-// @description  เปิดหน้า Payouts / Transactions ของกลุ่ม TangsanSoulland ใน Creator Hub แล้วส่งรายการจ่ายโร (บันทึกกลุ่ม) ไปให้เว็บตัดยอดเอง
+// @version      1.3
+// @description  เปิดหน้า Payouts / Transactions ใน Creator Hub แล้วส่งรายการคืนโร (จ่ายจากกลุ่ม + โอนผ่าน Roblox Plus) ไปรอกดยืนยันตัดยอดในเว็บค่าคอม
 // @match        https://create.roblox.com/dashboard/group/payouts*
 // @match        https://create.roblox.com/dashboard/transactions*
 // @grant        GM_xmlhttpRequest
@@ -68,11 +68,35 @@
     return out;
   }
 
+  // (1.3) โอนโรผ่าน Roblox Plus จากบัญชีส่วนตัว (ฝั่งผู้ส่ง)
+  async function readPlus() {
+    const since = Date.now() - DAYS * 86400e3;
+    const me = await (await fetch('https://users.roblox.com/v1/users/authenticated', { credentials: 'include' })).json();
+    if (!me || !me.id) return [];
+    const out = []; let cursor = '';
+    for (let i = 0; i < 5; i++) {
+      const r = await fetch(`https://economy.roblox.com/v2/users/${me.id}/transactions?transactionType=CurrencyTransfer&limit=100` + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { credentials: 'include' });
+      if (!r.ok) break;
+      const j = await r.json(); let old = false;
+      for (const t of j.data || []) {
+        const at = Date.parse(t.created);
+        if (at < since) { old = true; break; }
+        const d = t.details || {};
+        if (d.transferRole !== 'Sender' || !d.receiverTargetId) continue;
+        out.push({ id: 'plus|' + (d.transferRequestId || t.created), at: Math.floor(at / 1000), desc: 'Roblox Plus → ' + (d.counterPartyName || ''),
+                   plus: { uid: Number(d.receiverTargetId), name: d.counterPartyName || '', amount: Math.abs(Number(t.currency && t.currency.amount) || 0) } });
+      }
+      if (old || !j.nextPageCursor) break;
+      cursor = j.nextPageCursor;
+    }
+    return out;
+  }
+
   let busy = false;
   async function sync(manual) {
     if (busy) return; busy = true;
     try {
-      const entries = await readAudit();
+      const entries = (await readAudit()).concat(await readPlus().catch(() => []));
       if (!entries.length) { if (manual) toast('ไม่มีรายการจ่ายโรใน ' + DAYS + ' วันล่าสุด'); return; }
       const pw = await password(); if (!pw) return;
       xhr({

@@ -1580,9 +1580,10 @@ def payout_sync(entries):
     (2026-12-19) เจ้าของขอให้ "กดยืนยันก่อน" → เจอการจ่ายที่น่าจะเป็นการคืนโร = เก็บเป็นรายการรอยืนยัน (ยังไม่ตัดยอด)
     ไปกด ✓ ยืนยัน / ✗ ไม่ใช่ ในหน้าจ่ายโร · ไม่ใช่ลูกค้า = ไม่สนใจ · ยอดไม่เข้าเกณฑ์ = บันทึกในประวัติแบบไม่นับ"""
     pending, recorded, skipped = [], [], 0
-    by_name, dup_names = {}, set()
+    by_name, dup_names, by_uid = {}, set(), {}
     try:
         for b in fetch_commission_data():
+            by_uid[b.get("userId")] = b
             for nm in {(b.get("displayName") or "").lower(), (b.get("username") or "").lower()} - {""}:
                 if nm in by_name and by_name[nm].get("userId") != b.get("userId"):
                     dup_names.add(nm)
@@ -1594,23 +1595,33 @@ def payout_sync(entries):
         batches = _read_payouts()
     cur_cuts = load_cutoffs()
     new_seen = {}
-    for ent in entries[:200]:
+    for ent in entries[:400]:
         eid = str(ent.get("id") or "")[:120]
         at = int(ent.get("at") or 0)
-        items = parse_payout_desc(ent.get("desc"))
+        plus = ent.get("plus") if isinstance(ent.get("plus"), dict) else None
+        if plus:
+            # (2026-12-19) ส่งผ่าน Roblox Plus (โอนจากบัญชีส่วนตัว) · รู้ userId คนรับแน่นอน
+            try:
+                items = [(str(plus.get("name") or "")[:40], int(plus.get("amount")), int(plus.get("uid")))]
+            except (TypeError, ValueError):
+                continue
+        else:
+            items = [(n, a, None) for n, a in parse_payout_desc(ent.get("desc"))]
         if not eid or not at or not items:
             continue
-        for idx, (name, amt) in enumerate(items):
+        for idx, (name, amt, puid) in enumerate(items):
             key = f"{eid}#{idx}"
             if key in seen or key in new_seen:
                 skipped += 1
+                continue
+            if amt <= 0:
                 continue
             if name.lower() in OWNER_NAMES:
                 new_seen[key] = {"skip": "owner"}
                 continue
             # ตรงกับคนในไฟล์จ่ายโร (ชื่อ + ยอด) · ไฟล์สร้างก่อนจ่าย (เผื่อเวลาคลาด 10 นาที)
             match = None
-            for bt in reversed(batches):
+            for bt in ([] if puid else reversed(batches)):
                 if bt.get("status") == "cancelled" or (bt.get("created") or 0) > at + 600:
                     continue
                 for r in bt.get("rows", []):
@@ -1630,22 +1641,24 @@ def payout_sync(entries):
                     new_seen[key] = rec
                     pending.append({"name": rec["name"], "amount": amt})
                 continue
-            b = by_name.get(name.lower()) or {}
+            b = (by_uid.get(puid) or {}) if puid else (by_name.get(name.lower()) or {})
             if not b:
                 new_seen[key] = {"skip": "not_buyer"}  # ไม่ใช่ลูกค้า (เช่น ส่งให้เพื่อน) = ไม่เกี่ยว
                 continue
             rec = {"at": at, "name": b.get("displayName") or name, "username": b.get("username") or "",
-                   "uid": b.get("userId"), "amount": amt, "desc": str(ent.get("desc"))[:300]}
-            new_seen[key] = rec
-            if name.lower() in dup_names:
+                   "uid": b.get("userId"), "amount": amt, "desc": str(ent.get("desc") or "")[:300],
+                   "method": "plus" if puid else "group"}
+            if not puid and name.lower() in dup_names:
+                new_seen[key] = rec
                 rec["cut"] = "no"; rec["why"] = "มีลูกค้าชื่อซ้ำกัน ไม่รู้ว่าเป็นใคร"
                 recorded.append({"name": name, "amount": amt}); continue
             uid = b["userId"]
             old_cut = cur_cuts.get(str(uid))
             from_ts = cutoff_from_ts(old_cut)
             if from_ts and at < from_ts:
-                rec["cut"] = "no"; rec["why"] = "ตัดยอดไว้ถึงหลังเวลาที่จ่ายแล้ว"
-                recorded.append({"name": name, "amount": amt}); continue
+                new_seen[key] = {"skip": "already_cut", "uid": uid}  # ตัดยอดเองไปแล้ว (มีในประวัติแบบตัดยอดรายคนอยู่แล้ว)
+                continue
+            new_seen[key] = rec
             ents = fetch_history(uid, from_ts=from_ts or None, to_ts=at)
             if ents is None:
                 rec["cut"] = "no"; rec["why"] = "ดึงรายการซื้อไม่สำเร็จ"
@@ -1657,7 +1670,7 @@ def payout_sync(entries):
             if fo > 0 and fo <= amt <= fo + SYNC_OVER_MAX:
                 rec["cut"] = "pending"
                 rec["plan"] = {"type": "manual", "to": datetime.datetime.fromtimestamp(at, TZ_TH).strftime("%Y-%m-%dT%H:%M:%S")}
-                rec["why"] = f"ส่งเอง · ยอดค้าง {owed}"
+                rec["why"] = ("ส่ง Roblox Plus" if puid else "ส่งเอง") + f" · ยอดค้าง {owed}"
                 pending.append({"name": rec["name"], "amount": amt})
             else:
                 rec["cut"] = "no"
@@ -1747,12 +1760,12 @@ def payout_history():
             continue
         if (g.get("plan") or {}).get("type") == "batch" and g.get("cut") == "yes":
             continue  # ยืนยันแล้ว = แสดงเป็นแถวของชุดจ่ายอยู่แล้ว
-        rows.append({"t": g.get("at") or 0, "method": "group", "kind": "cut" if g.get("cut") == "yes" else ("pending" if g.get("cut") == "pending" else "unmatched"), "uid": g.get("uid") or 0,
+        rows.append({"t": g.get("at") or 0, "method": "plus" if g.get("method") == "plus" else "group", "kind": "cut" if g.get("cut") == "yes" else ("pending" if g.get("cut") == "pending" else "unmatched"), "uid": g.get("uid") or 0,
                      "name": g.get("name"), "username": g.get("username") or "", "amount": g.get("amount"),
                      "exact": g.get("amount"), "ref": None,
-                     "note": ("ส่งเองในหน้า Payouts · ตัดยอดแล้ว" if g.get("cut") == "yes"
+                     "note": (("ส่ง Roblox Plus" if g.get("method") == "plus" else "ส่งเองในหน้า Payouts") + " · ตัดยอดแล้ว" if g.get("cut") == "yes"
                               else "รอกดยืนยันในหน้าจ่ายโร · " + (g.get("why") or "") if g.get("cut") == "pending"
-                              else "ส่งเองในหน้า Payouts · ยังไม่ได้ตัดยอด" + (f" ({g.get('why')})" if g.get("why") else ""))})
+                              else ("ส่ง Roblox Plus" if g.get("method") == "plus" else "ส่งเองในหน้า Payouts") + " · ยังไม่ได้ตัดยอด" + (f" ({g.get('why')})" if g.get("why") else ""))})
     rows.sort(key=lambda x: -(x.get("t") or 0))
     out = {"rows": rows, "since": min((m.get("at") or 0) for m in manual) if manual else None}
     cache_set(("payHistory",), out)
@@ -2390,14 +2403,14 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
 <h1>💸 จ่ายโรค่าคอม</h1>
 <div class="sub">สร้างไฟล์ → อัปโหลดในหน้า Payouts ของกลุ่ม → กลับมากด "จ่ายแล้ว ตัดยอด" · เว็บไม่ส่งโรเอง</div>
 <div class="status" id="status">กำลังโหลด...</div>
-<div class="box" id="confirmBox" style="display:none;border:2px solid #f6d2a2"><h2>🔔 รอยืนยันตัดยอด <span class="muted" style="font-weight:600">(ระบบเจอการจ่ายโรในหน้า Payouts ของกลุ่ม · ยังไม่ได้ตัดยอด จนกว่าจะกด ✓)</span></h2><div id="confirmList"></div></div>
+<div class="box" id="confirmBox" style="display:none;border:2px solid #f6d2a2"><h2>🔔 รอยืนยันตัดยอด <span class="muted" style="font-weight:600">(ระบบเจอการคืนโรจากกลุ่มหรือ Roblox Plus · ยังไม่ได้ตัดยอด จนกว่าจะกด ✓)</span></h2><div id="confirmList"></div></div>
 <div class="cards" id="cards"></div>
 <div class="steps">
   <div class="step"><b>1</b>ติ๊กคนที่จะจ่าย แล้วกด <u>สร้างไฟล์จ่ายโร</u> จะได้ไฟล์ .csv</div>
   <div class="step"><b>2</b>ไปที่ <a href="https://create.roblox.com/dashboard/group/payouts" target="_blank" rel="noopener">Creator Hub → Payouts</a> → Send Robux → <u>Upload .csv</u> → ตรวจแล้วยืนยัน</div>
   <div class="step"><b>3</b>ส่งสำเร็จแล้ว กลับมาที่ <u>ประวัติ</u> ด้านล่าง กด <u>✓ จ่ายแล้ว ตัดยอด</u></div>
 </div>
-<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วขึ้นในกล่อง 🔔 รอยืนยันตัดยอด ด้านบน (ตรงกับไฟล์จ่ายโร หรือส่งเองยอดใกล้เคียงยอดค้าง) · กด ✓ ถึงจะตัดยอด · ส่งให้คนที่ไม่ใช่ลูกค้า = ไม่สนใจ</div>
+<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการคืนโร (จ่ายจากกลุ่ม + โอนผ่าน Roblox Plus) แล้วขึ้นในกล่อง 🔔 รอยืนยันตัดยอด ด้านบน (ตรงกับไฟล์จ่ายโร หรือส่งเองยอดใกล้เคียงยอดค้าง) · กด ✓ ถึงจะตัดยอด · ส่งให้คนที่ไม่ใช่ลูกค้า = ไม่สนใจ</div>
 <div class="box"><h2>✅ พร้อมจ่าย <span class="muted">(ยังไม่ได้ตัดยอด · อยู่กลุ่มครบ 15 วัน · ยอดปัดเศษลง)</span></h2>
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>

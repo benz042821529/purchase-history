@@ -2545,7 +2545,7 @@ let _phT=0;document.addEventListener('ph-synced',()=>{clearTimeout(_phT);_phT=se
 async function loadPlus(){
   try{
     const j=await api('/api/plus/limit').then(r=>r.json());const el=document.getElementById('plusBox');el.style.display='block'
-    if(!j.has){el.innerHTML='<h2>💜 ลิมิตส่งโร Roblox Plus</h2><div class="muted">ยังไม่มีข้อมูล · ติดตั้งสคริปต์ v1.5 แล้วเปิดหน้านี้ใน Safari (ล็อกอิน roblox.com ไว้) เว็บจะดึงจาก Roblox เอง</div>';return}
+    if(!j.has){el.innerHTML='<h2>💜 ลิมิตส่งโร Roblox Plus</h2><div class="muted">ยังไม่มีข้อมูล · ติดตั้งสคริปต์ v1.6 แล้วเปิดหน้านี้ใน Safari (ล็อกอิน roblox.com ไว้) เว็บจะดึงจาก Roblox เอง</div>';return}
     const pct=Math.min(100,Math.round(j.used30/j.monthLimit*100)),full=j.canSend<=0
     const col=full?'#d6336c':(j.canSend<1000?'#c77700':'#1e9e5a')
     let note=''

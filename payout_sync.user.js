@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         รวมมิจ · ดักยอดจ่ายโรจากกลุ่ม → เว็บค่าคอม
 // @namespace    purchase-history-nnlr
-// @version      1.5
+// @version      1.6
 // @description  เปิดหน้า Payouts / Transactions ใน Creator Hub แล้วส่งรายการคืนโร (จ่ายจากกลุ่ม + โอนผ่าน Roblox Plus) ไปรอกดยืนยันตัดยอดในเว็บค่าคอม
 // @match        https://create.roblox.com/dashboard/group/payouts*
 // @match        https://create.roblox.com/dashboard/transactions*
@@ -111,7 +111,7 @@
   // (1.4) ลิมิตส่งโร Roblox Plus → บอกในเว็บว่าส่งได้อีกกี่โร
   let lastLimit = 0;
   async function syncLimit() {
-    if (Date.now() - lastLimit < 5 * 60e3) return;
+    if (Date.now() - lastLimit < 20e3) return;  // (1.6) อัปเดตทุก 1 นาที + ทันทีที่กลับมาที่แท็บ
     lastLimit = Date.now();
     const me = await (await rfetch('https://users.roblox.com/v1/users/authenticated')).json();
     if (!me || !me.id) { if (ON_SITE) toast('ยังดึงจาก Roblox ไม่ได้ · ให้ล็อกอิน roblox.com ใน Safari ไว้ หรือเปิดหน้า Payouts หนึ่งครั้ง', true); return; }
@@ -165,5 +165,11 @@
 
   setTimeout(() => { syncLimit().catch(() => {}); }, 1500);
   setTimeout(() => sync(true), 2500);
+  // (1.6) สลับกลับมาที่แท็บนี้ (เช่น โอนใน Roblox เสร็จแล้วกลับมา) = ดึงใหม่ทันที
+  let lastVis = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || Date.now() - lastVis < 5e3) return;
+    lastVis = Date.now(); syncLimit().catch(() => {}); sync(false);
+  });
   setInterval(() => { if (document.visibilityState === 'visible') { sync(false); syncLimit().catch(() => {}); } }, EVERY);
 })();

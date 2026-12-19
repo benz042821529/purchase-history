@@ -1,18 +1,26 @@
 // ==UserScript==
 // @name         รวมมิจ · ดักยอดจ่ายโรจากกลุ่ม → เว็บค่าคอม
 // @namespace    purchase-history-nnlr
-// @version      1.0
+// @version      1.1
 // @description  เปิดหน้า Payouts / Transactions ของกลุ่ม TangsanSoulland ใน Creator Hub แล้วส่งรายการจ่ายโร (บันทึกกลุ่ม) ไปให้เว็บตัดยอดเอง
 // @match        https://create.roblox.com/dashboard/group/payouts*
 // @match        https://create.roblox.com/dashboard/transactions*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM.xmlHttpRequest
+// @grant        GM.getValue
+// @grant        GM.setValue
 // @connect      purchase-history-nnlr.onrender.com
 // @run-at       document-idle
 // ==/UserScript==
 (function () {
   'use strict';
+  // ใช้ได้ทั้ง Tampermonkey (GM_*) และแอป Userscripts ของ Safari (GM.*)
+  const G = (typeof GM !== 'undefined' && GM) || {};
+  const getV = async (k, d) => (G.getValue ? await G.getValue(k, d) : (typeof GM_getValue === 'function' ? GM_getValue(k, d) : d));
+  const setV = async (k, v) => (G.setValue ? G.setValue(k, v) : (typeof GM_setValue === 'function' ? GM_setValue(k, v) : null));
+  const xhr = (o) => (G.xmlHttpRequest ? G.xmlHttpRequest(o) : GM_xmlhttpRequest(o));
   const GROUP_ID = 1058733592;
   const SITE = 'https://purchase-history-nnlr.onrender.com';
   const DAYS = 14;          // อ่านย้อนหลังกี่วัน
@@ -30,11 +38,11 @@
     clearTimeout(el._t); el._t = setTimeout(() => { el.style.opacity = '0'; }, bad ? 9000 : 6000);
   }
 
-  function password() {
-    let pw = GM_getValue('phPw', '');
+  async function password() {
+    let pw = await getV('phPw', '');
     if (!pw) {
-      pw = prompt('ใส่รหัสเว็บค่าคอม (ครั้งแรกครั้งเดียว · เก็บไว้ใน Tampermonkey)') || '';
-      if (pw) GM_setValue('phPw', pw);
+      pw = prompt('ใส่รหัสเว็บค่าคอม (ครั้งแรกครั้งเดียว · เก็บไว้ในส่วนเสริมสคริปต์)') || '';
+      if (pw) await setV('phPw', pw);
     }
     return pw;
   }
@@ -66,12 +74,12 @@
     try {
       const entries = await readAudit();
       if (!entries.length) { if (manual) toast('ไม่มีรายการจ่ายโรใน ' + DAYS + ' วันล่าสุด'); return; }
-      const pw = password(); if (!pw) return;
-      GM_xmlhttpRequest({
+      const pw = await password(); if (!pw) return;
+      xhr({
         method: 'POST', url: SITE + '/api/payout/sync', data: JSON.stringify({ entries }),
         headers: { 'Content-Type': 'application/json', 'X-Password': pw },
         onload: (res) => {
-          if (res.status === 401 || res.status === 423) { GM_setValue('phPw', ''); toast('รหัสเว็บไม่ถูกต้อง · รีเฟรชหน้าแล้วใส่ใหม่', true); return; }
+          if (res.status === 401 || res.status === 423) { setV('phPw', ''); toast('รหัสเว็บไม่ถูกต้อง · รีเฟรชหน้าแล้วใส่ใหม่', true); return; }
           let j = {}; try { j = JSON.parse(res.responseText); } catch (e) {}
           if (res.status !== 200) { toast('เว็บค่าคอมตอบ ' + res.status + ': ' + (j.message || ''), true); return; }
           const s = (j.settled || []).length, r = (j.recorded || []).length;

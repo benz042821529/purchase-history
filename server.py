@@ -2326,7 +2326,7 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
   <div class="step"><b>2</b>ไปที่ <a href="https://create.roblox.com/dashboard/group/payouts" target="_blank" rel="noopener">Creator Hub → Payouts</a> → Send Robux → <u>Upload .csv</u> → ตรวจแล้วยืนยัน</div>
   <div class="step"><b>3</b>ส่งสำเร็จแล้ว กลับมาที่ <u>ประวัติ</u> ด้านล่าง กด <u>✓ จ่ายแล้ว ตัดยอด</u></div>
 </div>
-<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ใน Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วกด "จ่ายแล้ว ตัดยอด" ให้เองถ้าชื่อ+ยอดตรงกับไฟล์ · ส่งเองที่ไม่ตรงไฟล์จะขึ้นในประวัติคืนโร (ยังไม่ตัดยอด)</div>
+<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วกด "จ่ายแล้ว ตัดยอด" ให้เองถ้าชื่อ+ยอดตรงกับไฟล์ · ส่งเองที่ไม่ตรงไฟล์จะขึ้นในประวัติคืนโร (ยังไม่ตัดยอด)</div>
 <div class="box"><h2>✅ พร้อมจ่าย <span class="muted">(ยังไม่ได้ตัดยอด · อยู่กลุ่มครบ 15 วัน · ยอดปัดเศษลง)</span></h2>
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>

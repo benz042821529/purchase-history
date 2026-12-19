@@ -1576,8 +1576,10 @@ def parse_payout_desc(desc):
 
 
 def payout_sync(entries):
-    """entries = [{id, at, desc}] จาก audit log · คืนสรุปว่าตัดยอดให้กี่คน / บันทึกเพิ่มกี่รายการ"""
-    settled, recorded, skipped = [], [], 0
+    """entries = [{id, at, desc}] จาก audit log
+    (2026-12-19) เจ้าของขอให้ "กดยืนยันก่อน" → เจอการจ่ายที่น่าจะเป็นการคืนโร = เก็บเป็นรายการรอยืนยัน (ยังไม่ตัดยอด)
+    ไปกด ✓ ยืนยัน / ✗ ไม่ใช่ ในหน้าจ่ายโร · ไม่ใช่ลูกค้า = ไม่สนใจ · ยอดไม่เข้าเกณฑ์ = บันทึกในประวัติแบบไม่นับ"""
+    pending, recorded, skipped = [], [], 0
     by_name, dup_names = {}, set()
     try:
         for b in fetch_commission_data():
@@ -1587,11 +1589,10 @@ def payout_sync(entries):
                 by_name.setdefault(nm, b)
     except Exception as e:
         print(f"[payout_sync names] {e}")
-    manual_cuts = {}  # uid -> (at, amount, rec)
     with _payout_lock:
         seen = _read_group_sends()
         batches = _read_payouts()
-    todo = []  # (batch_id, uid)
+    cur_cuts = load_cutoffs()
     new_seen = {}
     for ent in entries[:200]:
         eid = str(ent.get("id") or "")[:120]
@@ -1607,7 +1608,7 @@ def payout_sync(entries):
             if name.lower() in OWNER_NAMES:
                 new_seen[key] = {"skip": "owner"}
                 continue
-            # หาแถวในไฟล์จ่ายโร: ชื่อ (ชื่อแสดงหรือ username) + ยอดตรง · ไฟล์สร้างก่อนจ่าย (เผื่อเวลาคลาด 10 นาที)
+            # ตรงกับคนในไฟล์จ่ายโร (ชื่อ + ยอด) · ไฟล์สร้างก่อนจ่าย (เผื่อเวลาคลาด 10 นาที)
             match = None
             for bt in reversed(batches):
                 if bt.get("status") == "cancelled" or (bt.get("created") or 0) > at + 600:
@@ -1620,87 +1621,96 @@ def payout_sync(entries):
                     break
             if match:
                 bt, r = match
-                if not r.get("settled"):
-                    todo.append((bt["id"], r["uid"]))
-                    settled.append({"name": name, "amount": amt, "batch": bt["id"]})
-                new_seen[key] = {"batch": bt["id"], "uid": r.get("uid")}
+                if r.get("settled"):
+                    new_seen[key] = {"batch": bt["id"], "uid": r.get("uid"), "done": True}
+                else:
+                    rec = {"at": at, "name": r.get("name") or name, "username": r.get("username") or "", "uid": r.get("uid"),
+                           "amount": amt, "desc": str(ent.get("desc"))[:300], "cut": "pending",
+                           "plan": {"type": "batch", "batch": bt["id"]}, "why": "ตรงกับไฟล์จ่ายโร " + bt["id"]}
+                    new_seen[key] = rec
+                    pending.append({"name": rec["name"], "amount": amt})
+                continue
+            b = by_name.get(name.lower()) or {}
+            if not b:
+                new_seen[key] = {"skip": "not_buyer"}  # ไม่ใช่ลูกค้า (เช่น ส่งให้เพื่อน) = ไม่เกี่ยว
+                continue
+            rec = {"at": at, "name": b.get("displayName") or name, "username": b.get("username") or "",
+                   "uid": b.get("userId"), "amount": amt, "desc": str(ent.get("desc"))[:300]}
+            new_seen[key] = rec
+            if name.lower() in dup_names:
+                rec["cut"] = "no"; rec["why"] = "มีลูกค้าชื่อซ้ำกัน ไม่รู้ว่าเป็นใคร"
+                recorded.append({"name": name, "amount": amt}); continue
+            uid = b["userId"]
+            old_cut = cur_cuts.get(str(uid))
+            from_ts = cutoff_from_ts(old_cut)
+            if from_ts and at < from_ts:
+                rec["cut"] = "no"; rec["why"] = "ตัดยอดไว้ถึงหลังเวลาที่จ่ายแล้ว"
+                recorded.append({"name": name, "amount": amt}); continue
+            ents = fetch_history(uid, from_ts=from_ts or None, to_ts=at)
+            if ents is None:
+                rec["cut"] = "no"; rec["why"] = "ดึงรายการซื้อไม่สำเร็จ"
+                recorded.append({"name": name, "amount": amt}); continue
+            base = sum((e.get("p") or 0) for e in ents if entry_earns_commission(e))
+            owed = buyer_share(round(base * COMMISSION_RATE, 2))
+            rec["owed"] = owed
+            fo = math.floor(owed)
+            if fo > 0 and fo <= amt <= fo + SYNC_OVER_MAX:
+                rec["cut"] = "pending"
+                rec["plan"] = {"type": "manual", "to": datetime.datetime.fromtimestamp(at, TZ_TH).strftime("%Y-%m-%dT%H:%M:%S")}
+                rec["why"] = f"ส่งเอง · ยอดค้าง {owed}"
+                pending.append({"name": rec["name"], "amount": amt})
             else:
-                b = by_name.get(name.lower()) or {}
-                if not b:
-                    # (2026-12-19) ไม่ใช่ลูกค้าในเว็บค่าคอม (เช่น ส่งให้เพื่อน) = ไม่เกี่ยว ไม่บันทึก ไม่ตัดยอด
-                    new_seen[key] = {"skip": "not_buyer"}
-                    continue
-                rec = {"at": at, "name": b.get("displayName") or name, "username": b.get("username") or "",
-                       "uid": b.get("userId"), "amount": amt, "desc": str(ent.get("desc"))[:300]}
-                new_seen[key] = rec
-                # (2026-12-19) ส่งเองในหน้า Payouts (ไม่ได้สร้างไฟล์) → ตัดยอดให้ด้วย ถ้ารู้ตัวคนแน่นอน และยอดที่ส่ง ≥ ยอดค้าง ณ เวลาที่จ่าย
-                if not b or name.lower() in dup_names:
-                    rec["cut"] = "no"; rec["why"] = "ไม่รู้ว่าเป็นใคร (ชื่อไม่ตรงหรือซ้ำกัน)"
-                else:
-                    manual_cuts.setdefault(b["userId"], []).append((at, amt, rec))
+                rec["cut"] = "no"
+                rec["why"] = ("ไม่มียอดค้าง" if fo <= 0 else f"จ่ายน้อยกว่ายอดค้าง ({owed})" if amt < fo
+                              else f"ยอดไม่ตรงยอดค้าง ({owed}) · อาจไม่ใช่การคืนโร")
                 recorded.append({"name": name, "amount": amt})
-    # (2026-12-19) ส่งเอง → คิดยอดค้าง ณ เวลาที่จ่าย (หลังวันตัดยอดเดิม) แล้วตัดยอดถึงเวลานั้น ถ้าจ่ายครบ (ปัดลงแบบไฟล์จ่ายโร)
-    if manual_cuts:
-        cur_cuts = load_cutoffs()
-        updates = {}
-        for uid, lst in manual_cuts.items():
-            for at, amt, rec in sorted(lst, key=lambda x: x[0]):
-                old_cut = updates.get(uid) or cur_cuts.get(str(uid))
-                from_ts = cutoff_from_ts(old_cut)
-                if from_ts and at < from_ts:
-                    rec["cut"] = "no"; rec["why"] = "ตัดยอดไว้ถึงหลังเวลาที่จ่ายแล้ว"
-                    continue
-                ents = fetch_history(uid, from_ts=from_ts or None, to_ts=at)
-                if ents is None:
-                    rec["cut"] = "no"; rec["why"] = "ดึงรายการซื้อไม่สำเร็จ"
-                    continue
-                base = sum((e.get("p") or 0) for e in ents if entry_earns_commission(e))
-                owed = buyer_share(round(base * COMMISSION_RATE, 2))
-                rec["owed"] = owed
-                # (2026-12-19) ตัดยอดเฉพาะยอดที่ "ใกล้เคียงยอดค้าง" (ไม่น้อยกว่า และเกินได้ไม่เกิน 5 โร)
-                #   ส่งให้เพื่อนที่เป็นลูกค้าด้วยยอดอื่นๆ (เช่น ให้เล่นๆ) จะไม่ไปตัดยอดของเขา
-                if math.floor(owed) <= 0:
-                    rec["cut"] = "no"; rec["why"] = "ไม่มียอดค้าง"
-                elif math.floor(owed) <= amt <= math.floor(owed) + SYNC_OVER_MAX:
-                    to_str = datetime.datetime.fromtimestamp(at, TZ_TH).strftime("%Y-%m-%dT%H:%M:%S")
-                    updates[uid] = to_str
-                    rec["cut"] = "yes"; rec["to"] = to_str
-                    settled.append({"name": rec["name"], "amount": amt, "batch": None})
-                elif amt < math.floor(owed):
-                    rec["cut"] = "no"; rec["why"] = f"จ่ายน้อยกว่ายอดค้าง ({owed})"
-                else:
-                    rec["cut"] = "no"; rec["why"] = f"ยอดไม่ตรงยอดค้าง ({owed}) · อาจไม่ใช่การคืนโร"
-        if updates:
-            try:
-                save_cutoffs_bulk(updates)
-                _cache.pop(("commission",), None)
-            except Exception as e:
-                print(f"[payout_sync manual cut] {e}")
-                for lst in manual_cuts.values():
-                    for _, _, rec in lst:
-                        if rec.get("cut") == "yes":
-                            rec["cut"] = "no"; rec["why"] = "บันทึกวันตัดยอดไม่สำเร็จ"
-        recorded[:] = [r for r in recorded if not any(x.get("name") == r["name"] and x.get("amount") == r["amount"] and x.get("batch") is None for x in settled)]
-    # ตัดยอดทีละชุด (payout_settle ล็อกเอง)
-    by_batch = {}
-    for bid, uid in todo:
-        by_batch.setdefault(bid, set()).add(uid)
-    for bid, uids in by_batch.items():
-        try:
-            payout_settle(bid, uids)
-        except Exception as e:
-            print(f"[payout_sync settle {bid}] {e}")
     if new_seen:
         with _payout_lock:
             cur = _read_group_sends()
             cur.update(new_seen)
-            # เก็บแค่ 120 วันล่าสุด
             cutoff = time.time() - 120 * 86400
-            cur = {k: v for k, v in cur.items() if not (isinstance(v, dict) and v.get("at") and v["at"] < cutoff)}
+            cur = {k: v for k, v in cur.items() if not (isinstance(v, dict) and v.get("at") and v["at"] < cutoff and v.get("cut") != "pending")}
             _gist_request("PATCH", {"files": {GROUP_SENDS_FILE: {"content": json.dumps(cur, ensure_ascii=False)}}})
         _cache.pop(("payHistory",), None)
         _payout_changed()
-    return {"settled": settled, "recorded": recorded, "skipped": skipped}
+    total_pending = sum(1 for v in {**seen, **new_seen}.values() if isinstance(v, dict) and v.get("cut") == "pending")
+    return {"pending": pending, "recorded": recorded, "skipped": skipped, "waiting": total_pending}
+
+
+def payout_pending_list():
+    gs = _read_group_sends()
+    out = [dict(v, key=k) for k, v in gs.items() if isinstance(v, dict) and v.get("cut") == "pending"]
+    out.sort(key=lambda x: -(x.get("at") or 0))
+    return out
+
+
+def payout_confirm(key, ok):
+    """✓ ยืนยัน = ตัดยอดตามแผน (ชุดจ่าย → กดจ่ายแล้วตัดยอดคนนั้น · ส่งเอง → วันตัดยอด = เวลาที่จ่าย ไม่ถอยหลัง) · ✗ = ไม่ใช่การคืนโร"""
+    with _payout_lock:
+        gs = _read_group_sends()
+    rec = gs.get(key)
+    if not isinstance(rec, dict) or rec.get("cut") != "pending":
+        raise ValueError("ไม่เจอรายการนี้ หรือจัดการไปแล้ว")
+    if ok:
+        plan = rec.get("plan") or {}
+        if plan.get("type") == "batch":
+            payout_settle(plan["batch"], {rec["uid"]})
+        elif plan.get("type") == "manual":
+            cur = load_cutoffs().get(str(rec["uid"]))
+            if not cur or cutoff_from_ts(cur) < cutoff_from_ts(plan["to"]):
+                save_cutoffs_bulk({rec["uid"]: plan["to"]})
+            _cache.pop(("commission",), None)
+        rec["cut"] = "yes"
+    else:
+        rec["cut"] = "no"; rec["why"] = "เจ้าของกดว่าไม่ใช่การคืนโร"
+    rec["decidedAt"] = int(time.time())
+    with _payout_lock:
+        cur = _read_group_sends()
+        cur[key] = rec
+        _gist_request("PATCH", {"files": {GROUP_SENDS_FILE: {"content": json.dumps(cur, ensure_ascii=False)}}})
+    _cache.pop(("payHistory",), None)
+    _payout_changed()
+    return rec
 
 
 def payout_history():
@@ -1735,10 +1745,13 @@ def payout_history():
     for k, g in gs.items():
         if not isinstance(g, dict) or "amount" not in g:
             continue
-        rows.append({"t": g.get("at") or 0, "method": "group", "kind": "cut" if g.get("cut") == "yes" else "unmatched", "uid": g.get("uid") or 0,
+        if (g.get("plan") or {}).get("type") == "batch" and g.get("cut") == "yes":
+            continue  # ยืนยันแล้ว = แสดงเป็นแถวของชุดจ่ายอยู่แล้ว
+        rows.append({"t": g.get("at") or 0, "method": "group", "kind": "cut" if g.get("cut") == "yes" else ("pending" if g.get("cut") == "pending" else "unmatched"), "uid": g.get("uid") or 0,
                      "name": g.get("name"), "username": g.get("username") or "", "amount": g.get("amount"),
                      "exact": g.get("amount"), "ref": None,
-                     "note": ("ส่งเองในหน้า Payouts · ตัดยอดให้แล้ว" if g.get("cut") == "yes"
+                     "note": ("ส่งเองในหน้า Payouts · ตัดยอดแล้ว" if g.get("cut") == "yes"
+                              else "รอกดยืนยันในหน้าจ่ายโร · " + (g.get("why") or "") if g.get("cut") == "pending"
                               else "ส่งเองในหน้า Payouts · ยังไม่ได้ตัดยอด" + (f" ({g.get('why')})" if g.get("why") else ""))})
     rows.sort(key=lambda x: -(x.get("t") or 0))
     out = {"rows": rows, "since": min((m.get("at") or 0) for m in manual) if manual else None}
@@ -2377,13 +2390,14 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
 <h1>💸 จ่ายโรค่าคอม</h1>
 <div class="sub">สร้างไฟล์ → อัปโหลดในหน้า Payouts ของกลุ่ม → กลับมากด "จ่ายแล้ว ตัดยอด" · เว็บไม่ส่งโรเอง</div>
 <div class="status" id="status">กำลังโหลด...</div>
+<div class="box" id="confirmBox" style="display:none;border:2px solid #f6d2a2"><h2>🔔 รอยืนยันตัดยอด <span class="muted" style="font-weight:600">(ระบบเจอการจ่ายโรในหน้า Payouts ของกลุ่ม · ยังไม่ได้ตัดยอด จนกว่าจะกด ✓)</span></h2><div id="confirmList"></div></div>
 <div class="cards" id="cards"></div>
 <div class="steps">
   <div class="step"><b>1</b>ติ๊กคนที่จะจ่าย แล้วกด <u>สร้างไฟล์จ่ายโร</u> จะได้ไฟล์ .csv</div>
   <div class="step"><b>2</b>ไปที่ <a href="https://create.roblox.com/dashboard/group/payouts" target="_blank" rel="noopener">Creator Hub → Payouts</a> → Send Robux → <u>Upload .csv</u> → ตรวจแล้วยืนยัน</div>
   <div class="step"><b>3</b>ส่งสำเร็จแล้ว กลับมาที่ <u>ประวัติ</u> ด้านล่าง กด <u>✓ จ่ายแล้ว ตัดยอด</u></div>
 </div>
-<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วกด "จ่ายแล้ว ตัดยอด" ให้เองถ้าชื่อ+ยอดตรงกับไฟล์ · กด Send Robux ส่งเอง (ไม่มีไฟล์) = ตัดยอดให้ด้วยถ้ายอดที่ส่งครบตามยอดค้าง ณ เวลาที่จ่าย · ไม่ครบ/ไม่รู้ว่าใคร = บันทึกในประวัติคืนโรอย่างเดียว</div>
+<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วขึ้นในกล่อง 🔔 รอยืนยันตัดยอด ด้านบน (ตรงกับไฟล์จ่ายโร หรือส่งเองยอดใกล้เคียงยอดค้าง) · กด ✓ ถึงจะตัดยอด · ส่งให้คนที่ไม่ใช่ลูกค้า = ไม่สนใจ</div>
 <div class="box"><h2>✅ พร้อมจ่าย <span class="muted">(ยังไม่ได้ตัดยอด · อยู่กลุ่มครบ 15 วัน · ยอดปัดเศษลง)</span></h2>
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>
@@ -2446,8 +2460,21 @@ async function load(){
     setStatus('กำลังโหลด...')
     const [a,b]=await Promise.all([api('/api/payout/preview').then(r=>r.json()),api('/api/payout/batches').then(r=>r.json())])
     PV=a;BATCHES=b.batches||[];SEL=new Set(PV.ready.map(r=>r.uid))
+    loadPending();
     renderCards();renderReady();renderHistory();renderWaiting();setStatus('อัปเดตล่าสุด '+new Date().toLocaleTimeString())
   }catch(e){setStatus('โหลดไม่สำเร็จ: '+e.message,'err')}
+}
+async function loadPending(){
+  try{
+    const j=await api('/api/payout/pending').then(r=>r.json());const rows=j.rows||[]
+    const box=document.getElementById('confirmBox');box.style.display=rows.length?'block':'none'
+    document.getElementById('confirmList').innerHTML='<table><tr><th>ผู้เล่น</th><th>ยอดที่ส่ง</th><th>จ่ายเมื่อ</th><th>เหตุผล</th><th></th></tr>'+rows.map(r=>`<tr><td>${who(r)}</td><td class="num">${R(r.amount)}</td><td>${fmtTs(r.at)}</td><td class="muted">${esc(r.why||'')}${r.plan&&r.plan.type==='manual'?' · ตัดยอดถึง '+esc(r.plan.to.replace('T',' ').slice(0,16)):''}</td><td style="white-space:nowrap"><button class="btn green sm" onclick="confirmPay('${esc(r.key)}',true)">✓ ยืนยันตัดยอด</button> <button class="btn ghost sm" onclick="confirmPay('${esc(r.key)}',false)">✗ ไม่ใช่</button></td></tr>`).join('')+'</table>'
+  }catch(e){console.warn(e)}
+}
+async function confirmPay(key,ok){
+  if(ok&&!confirm('ยืนยันว่าเป็นการคืนโร และจะตัดยอดคนนี้?'))return
+  try{await api('/api/payout/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,ok})});await load();setStatus(ok?'ตัดยอดแล้ว':'บันทึกว่าไม่ใช่การคืนโรแล้ว','ok')}
+  catch(e){setStatus('ไม่สำเร็จ: '+e.message,'err')}
 }
 async function dl(id){
   try{const r=await api('/api/payout/csv?id='+encodeURIComponent(id));const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='payout_'+id+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
@@ -2593,13 +2620,13 @@ function render(){
   el.innerHTML=order.map(k=>{
     const rs=days[k],tot=rs.reduce((a,r)=>a+amtOf(r),0),n=rs.filter(r=>r.kind==='cut').length
     return '<div class="day"><b>'+dlabel(k)+'</b><span>'+n+' คน · '+R(tot)+'</span></div><div class="list">'+rs.map(r=>{
-      const chip=r.kind==='unmatched'?'<span class="chip back">ส่งเอง · ไม่ได้ตัดยอด</span>':r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
+      const chip=r.kind==='pending'?'<span class="chip back" style="background:#fff1dc;color:#c77700">รอยืนยันตัดยอด</span>':r.kind==='unmatched'?'<span class="chip back">ส่งเอง · ไม่ได้ตัดยอด</span>':r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
       let det=''
       if(r.method==='group')det=r.ref?'ชุดจ่าย '+esc(r.ref):''
       else if(r.kind==='cut')det=(r.from?'ยอดหลัง '+fcut(r.from):'ยอดทั้งหมด')+' → '+fcut(r.to)+(r.count?' · '+r.count+' ชิ้น':'')
       else det=(r.from?fcut(r.from):'-')+' → '+(r.to?fcut(r.to):'ไม่มี')
       if(r.note)det+=(det?' · ':'')+esc(r.note)
-      const a=r.kind==='unmatched'?'<span style="color:#aaa3c2">'+R(r.amount)+'</span><small>ไม่นับ</small>':r.kind!=='cut'?'<span style="color:#aaa3c2">-</span>':(r.amount==null?'<span style="color:#e5484d">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<small>('+r.exact+')</small>':''))
+      const a=r.kind==='pending'?'<span style="color:#e08a00">'+R(r.amount)+'</span><small>รอยืนยัน</small>':r.kind==='unmatched'?'<span style="color:#aaa3c2">'+R(r.amount)+'</span><small>ไม่นับ</small>':r.kind!=='cut'?'<span style="color:#aaa3c2">-</span>':(r.amount==null?'<span style="color:#e5484d">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<small>('+r.exact+')</small>':''))
       return '<div class="r'+(r.kind==='cut'?'':' muted')+'">'+avatar(r)+'<div class="mid"><div class="n">'+esc(r.name||r.uid)+'</div><div class="m">'+hm(r.t)+' น.'+(r.username?' · @'+esc(r.username):'')+'</div><div class="d">ID '+r.uid+' · '+det+'</div></div><div class="right"><div class="amt">'+a+'</div>'+chip+'</div></div>'
     }).join('')+'</div>'
   }).join('')
@@ -3607,6 +3634,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, fetch_item_details(items))
             except Exception as e:
                 self._json(500, {"message": str(e)})
+        elif parsed.path == "/api/payout/confirm":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            body = self._body()
+            try:
+                self._json(200, {"row": payout_confirm(str(body.get("key") or ""), body.get("ok") is True)})
+            except ValueError as e:
+                self._json(400, {"message": str(e)})
+            except Exception as e:
+                print(f"[payout confirm] {e}")
+                self._json(500, {"message": str(e)})
         elif parsed.path == "/api/payout/sync":
             if not self._check_auth():
                 self._json(401, {"message": "Unauthorized"}); return
@@ -3889,6 +3927,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
+            return
+        if parsed.path == "/api/payout/pending":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            try:
+                self._json(200, {"rows": payout_pending_list()})
+            except Exception as e:
+                self._json(500, {"message": str(e)})
             return
         if parsed.path == "/api/payout/history":
             if not self._check_auth():

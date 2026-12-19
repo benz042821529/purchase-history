@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         รวมมิจ · ดักยอดจ่ายโรจากกลุ่ม → เว็บค่าคอม
 // @namespace    purchase-history-nnlr
-// @version      1.1
+// @version      1.2
 // @description  เปิดหน้า Payouts / Transactions ของกลุ่ม TangsanSoulland ใน Creator Hub แล้วส่งรายการจ่ายโร (บันทึกกลุ่ม) ไปให้เว็บตัดยอดเอง
 // @match        https://create.roblox.com/dashboard/group/payouts*
 // @match        https://create.roblox.com/dashboard/transactions*
@@ -82,9 +82,9 @@
           if (res.status === 401 || res.status === 423) { setV('phPw', ''); toast('รหัสเว็บไม่ถูกต้อง · รีเฟรชหน้าแล้วใส่ใหม่', true); return; }
           let j = {}; try { j = JSON.parse(res.responseText); } catch (e) {}
           if (res.status !== 200) { toast('เว็บค่าคอมตอบ ' + res.status + ': ' + (j.message || ''), true); return; }
-          const s = (j.settled || []).length, r = (j.recorded || []).length;
-          if (s || r) toast('✓ เว็บค่าคอม: ตัดยอดให้ ' + s + ' คน' + (r ? ' · บันทึกยอดส่งเอง ' + r + ' รายการ' : '') + '\n' + (j.settled || []).concat(j.recorded || []).map(x => x.name + ' ' + x.amount).join(', '));
-          else if (manual) toast('✓ เว็บค่าคอม: ไม่มีรายการใหม่');
+          const p = (j.pending || []).length, w = j.waiting || 0;
+          if (p) toast('🔔 เว็บค่าคอม: เจอการคืนโรใหม่ ' + p + ' รายการ (' + (j.pending || []).map(x => x.name + ' ' + x.amount).join(', ') + ')\nไปกด ✓ ยืนยันตัดยอดในหน้าจ่ายโร');
+          else if (manual) toast(w ? '🔔 เว็บค่าคอม: มี ' + w + ' รายการรอกดยืนยันในหน้าจ่ายโร' : '✓ เว็บค่าคอม: ไม่มีรายการใหม่');
         },
         onerror: () => toast('ส่งไปเว็บค่าคอมไม่สำเร็จ (เว็บอาจกำลังตื่น ลองใหม่อีกครั้ง)', true),
       });

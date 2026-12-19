@@ -2548,18 +2548,18 @@ async function loadPlus(){
     if(!j.has){el.innerHTML='<h2>💜 ลิมิตส่งโร Roblox Plus</h2><div class="muted">ยังไม่มีข้อมูล · ติดตั้งสคริปต์ v1.6 แล้วเปิดหน้านี้ใน Safari (ล็อกอิน roblox.com ไว้) เว็บจะดึงจาก Roblox เอง</div>';return}
     const pct=Math.min(100,Math.round(j.used30/j.monthLimit*100)),full=j.canSend<=0
     const col=full?'#d6336c':(j.canSend<1000?'#c77700':'#1e9e5a')
+    // รวมเป็นรายวัน + ยอดสะสม (ส่งได้รวมกี่โรภายในวันนั้น)
+    const byDay=[];let acc=j.canSend
+    for(const x of (j.releases||[])){const d=new Date(x.at*1000),k=d.toDateString();acc+=x.amount;const last=byDay[byDay.length-1]
+      if(last&&last.k===k){last.amt+=x.amount;last.acc=acc;last.at=x.at}else byDay.push({k,at:x.at,amt:x.amount,acc})}
     let note=''
-    if(j.left30<=0||j.left24<=0){const rel=j.left30<=0?(j.releases||[])[0]:null
-      note=`<div style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#ffe9f0;color:#b02a5b;font-weight:700">⛔ ตอนนี้ส่งผ่าน Roblox Plus ไม่ได้แล้ว${rel?` · จะส่งได้อีก ${R(rel.amount)} วันที่ ${fmtTs(rel.at)}`:(j.left24<=0?' · ลิมิตรายวันเต็ม รอ 24 ชม.':'')} · ระหว่างนี้ใช้โรกลุ่มจ่ายแทน</div>`}
+    if(j.left30<=0||j.left24<=0){const rel=j.left30<=0?(byDay[0]?{at:byDay[0].at,amount:byDay[0].amt}:null):null
+      note=`<div style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#ffe9f0;color:#b02a5b;font-weight:700">⛔ ตอนนี้ส่งผ่าน Roblox Plus ไม่ได้แล้ว${rel?` · จะส่งได้อีก ${R(rel.amount)} ภายใน ${fmtTs(rel.at)}`:(j.left24<=0?' · ลิมิตรายวันเต็ม รอ 24 ชม.':'')} · ระหว่างนี้ใช้โรกลุ่มจ่ายแทน</div>`}
     // แนะนำว่าคนไหนในรายการพร้อมจ่ายส่งผ่าน Plus ได้ไม่ติดลิมิต (ยอดมากก่อน)
     const ready=((PV&&PV.ready)||[]).slice().sort((a,b)=>b.amount-a.amount);let cap=j.canSend;const fit=[],rest=[]
     for(const r of ready){const a=Math.floor(r.amount);if(a>0&&a<=cap){fit.push(r);cap-=a}else rest.push(r)}
     const nm=r=>`${esc(r.name||r.username||r.uid)} <b>${R(Math.floor(r.amount))}</b>`
     const sug=ready.length?`<div style="margin-top:10px;font-size:13px;line-height:1.7">${fit.length?`✅ <b>ส่ง Plus ได้เลย (${fit.length} คน · รวม ${R(fit.reduce((s,r)=>s+Math.floor(r.amount),0))}):</b> ${fit.map(nm).join(' · ')}`:'✅ ตอนนี้ไม่มีใครในรายการพร้อมจ่ายที่ส่ง Plus ได้พอดีลิมิต'}${rest.length?`<br>🏦 <b>เกินลิมิต ใช้โรกลุ่มแทน (${rest.length} คน):</b> ${rest.map(nm).join(' · ')}`:''}</div>`:''
-    // รวมเป็นรายวัน + ยอดสะสม (ส่งได้รวมกี่โรภายในวันนั้น)
-    const byDay=[];let acc=j.canSend
-    for(const x of (j.releases||[])){const d=new Date(x.at*1000),k=d.toDateString();acc+=x.amount;const last=byDay[byDay.length-1]
-      if(last&&last.k===k){last.amt+=x.amount;last.acc=acc;last.at=x.at}else byDay.push({k,at:x.at,amt:x.amount,acc})}
     const rels=byDay.slice(0,5).map(x=>`<li>ภายใน ${fmtTs(x.at)} → ได้คืน ${R(x.amt)} · <b>ส่งได้รวม ${R(Math.min(x.acc,j.monthLimit))}</b></li>`).join('')
     el.innerHTML=`<h2>💜 ลิมิตส่งโร Roblox Plus <span class="muted" style="font-weight:600">(30 วันล่าสุด · อัปเดต ${fmtTs(j.updatedAt)})</span></h2>
 <div class="plusRow"><div><div class="muted">วันนี้ส่งผ่าน Plus ได้อีก <span style="font-size:11px">(คิดทั้งลิมิตวันละ 5,000 และ 30 วัน 10,000 แล้ว)</span></div><div class="plusBig" style="color:${col}">${R(j.canSend)}</div>

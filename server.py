@@ -1547,49 +1547,6 @@ def record_manual_cutoff(uid, old_cut, new_cut):
         print(f"[record_manual_cutoff {uid}] {e}")
 
 
-def manual_add(uid, exact, at_iso=None, note=None):
-    """(2026-12-19) เพิ่มรายการคืนโร Plus ย้อนหลังเอง (ตัดยอดก่อนเว็บเริ่มจด / จ่ายนอกระบบ) · ไม่เปลี่ยนวันตัดยอด"""
-    uid = int(uid)
-    exact = round(float(exact), 2)
-    if exact <= 0 or exact > 1_000_000:
-        raise ValueError("ยอดไม่ถูกต้อง")
-    at = int(time.time())
-    if at_iso:
-        if not CUTOFF_RE.match(at_iso):
-            raise ValueError("รูปแบบวันเวลาไม่ถูกต้อง")
-        at = cutoff_from_ts(at_iso) - (1 if "T" in at_iso and len(at_iso) >= 19 else 60 if "T" in at_iso else 86400)
-    name, username = str(uid), ""
-    try:
-        for b in fetch_commission_data():
-            if b.get("userId") == uid:
-                name = b.get("displayName") or b.get("username") or name
-                username = b.get("username") or ""
-                break
-    except Exception:
-        pass
-    rec = {"id": f"m{int(time.time()*1000)}-{uid}", "at": at, "uid": uid, "name": name, "username": username,
-           "from": None, "to": at_iso, "method": "plus", "kind": "cut", "exact": exact, "amount": int(math.floor(exact)),
-           "note": (str(note)[:80] if note else "เพิ่มย้อนหลัง"), "manual": True}
-    with _payout_lock:
-        data = _read_manual()
-        data.append(rec)
-        data.sort(key=lambda x: x.get("at") or 0)
-        _gist_request("PATCH", {"files": {MANUAL_FILE: {"content": json.dumps(data[-MANUAL_KEEP:], ensure_ascii=False)}}})
-    _cache.pop(("payHistory",), None)
-    return rec
-
-
-def manual_delete(rec_id):
-    with _payout_lock:
-        data = _read_manual()
-        n = len(data)
-        data = [d for d in data if not (d.get("id") == rec_id and d.get("manual"))]
-        if len(data) == n:
-            raise ValueError("ลบได้เฉพาะรายการที่เพิ่มย้อนหลังเอง")
-        _gist_request("PATCH", {"files": {MANUAL_FILE: {"content": json.dumps(data, ensure_ascii=False)}}})
-    _cache.pop(("payHistory",), None)
-
-
 def payout_history():
     hit = cache_get(("payHistory",), 30)
     if hit is not None:
@@ -2404,14 +2361,6 @@ a.back{float:right;padding:8px 14px;background:#fff;border:1.5px solid #e4e6ef;b
   <button class="fbtn" data-f="group" onclick="setF('group')">ผ่านกลุ่ม</button>
   <button class="fbtn" data-f="plus" onclick="setF('plus')">ตัดยอดรายคน</button>
 </div>
-<details class="box" style="padding:12px 16px" id="addBox"><summary style="cursor:pointer;font-weight:700;font-size:14px">➕ เพิ่มรายการตัดยอดรายคนย้อนหลัง (ตัดยอดไปก่อนเว็บเริ่มจด)</summary>
-<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">
-<label style="font-size:12px;color:#777">User ID<br><input id="aUid" inputmode="numeric" style="padding:9px;border:1.5px solid #e4e6ef;border-radius:9px;width:150px"></label>
-<label style="font-size:12px;color:#777">ยอดที่คืน (R$)<br><input id="aAmt" inputmode="decimal" style="padding:9px;border:1.5px solid #e4e6ef;border-radius:9px;width:110px"></label>
-<label style="font-size:12px;color:#777">วันเวลาที่ตัดยอด<br><input id="aAt" type="datetime-local" style="padding:8px;border:1.5px solid #e4e6ef;border-radius:9px"></label>
-<label style="font-size:12px;color:#777;flex:1;min-width:140px">หมายเหตุ<br><input id="aNote" placeholder="เช่น จ่ายผ่าน Plus / โรกลุ่ม" style="padding:9px;border:1.5px solid #e4e6ef;border-radius:9px;width:100%"></label>
-<button class="fbtn on" onclick="addRow()">บันทึก</button></div>
-<div style="font-size:11px;color:#999;margin-top:6px">ไม่เปลี่ยนวันตัดยอดในหน้าค่าคอม · แค่เพิ่มเข้าประวัติ · ลบได้ (ปุ่ม 🗑 ท้ายรายการที่เพิ่มเอง)</div></details>
 <div class="box" id="list"></div>
 </div>
 <script>
@@ -2447,8 +2396,7 @@ function render(){
       else det=(r.from?fcut(r.from):'-')+' → '+(r.to?fcut(r.to):'ไม่มี')
       if(r.note)det+=' · '+esc(r.note)
       const a=r.kind!=='cut'?'<span style="color:#aaa">-</span>':(r.amount==null?'<span style="color:#ef4444">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<br><small style="color:#aaa;font-weight:600">('+r.exact+')</small>':''))
-      const del=r.manual?'<button class="fbtn" style="padding:4px 8px" title="ลบรายการที่เพิ่มเอง" onclick="delRow(\''+esc(r.id)+'\')">🗑</button>':''
-      return '<div class="r"><div class="tm">'+hm(r.t)+'</div><div class="who"><b>'+esc(r.name||r.uid)+'</b><small>'+(r.username?'@'+esc(r.username)+' · ':'')+'ID '+r.uid+' · '+det+'</small></div>'+chip+'<div class="amt">'+a+'</div>'+del+'</div>'
+      return '<div class="r"><div class="tm">'+hm(r.t)+'</div><div class="who"><b>'+esc(r.name||r.uid)+'</b><small>'+(r.username?'@'+esc(r.username)+' · ':'')+'ID '+r.uid+' · '+det+'</small></div>'+chip+'<div class="amt">'+a+'</div></div>'
     }).join('')
   }).join('')
 }
@@ -2469,18 +2417,6 @@ async function load(){
     document.getElementById('status').textContent=''
     render()
   }catch(e){document.getElementById('status').className='status err';document.getElementById('status').textContent='โหลดไม่สำเร็จ: '+e.message}
-}
-async function addRow(){
-  const uid=document.getElementById('aUid').value.trim(),amt=document.getElementById('aAmt').value.trim(),at=document.getElementById('aAt').value,note=document.getElementById('aNote').value.trim()
-  if(!/^\d+$/.test(uid)||!(Number(amt)>0)){alert('ใส่ User ID และยอดให้ถูกต้อง');return}
-  try{const r=await fetch('/api/payout/manual-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid:Number(uid),amount:Number(amt),at:at||null,note:note||null})});const j=await r.json();if(!r.ok)throw new Error(j.message||r.status)
-    document.getElementById('aUid').value='';document.getElementById('aAmt').value='';document.getElementById('aNote').value='';setF('all');await load()}
-  catch(e){alert('บันทึกไม่สำเร็จ: '+e.message)}
-}
-async function delRow(id){
-  if(!confirm('ลบรายการนี้ออกจากประวัติ?'))return
-  try{const r=await fetch('/api/payout/manual-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});const j=await r.json();if(!r.ok)throw new Error(j.message||r.status);await load()}
-  catch(e){alert('ลบไม่สำเร็จ: '+e.message)}
 }
 load()
 </script></body></html>"""
@@ -3437,21 +3373,6 @@ class Handler(BaseHTTPRequestHandler):
                 items  = json.loads(body.decode())
                 self._json(200, fetch_item_details(items))
             except Exception as e:
-                self._json(500, {"message": str(e)})
-        elif parsed.path in ("/api/payout/manual-add", "/api/payout/manual-delete"):
-            if not self._check_auth():
-                self._json(401, {"message": "Unauthorized"}); return
-            body = self._body()
-            try:
-                if parsed.path == "/api/payout/manual-add":
-                    self._json(200, {"row": manual_add(body.get("uid"), body.get("amount"), (body.get("at") or "").strip() or None, body.get("note"))})
-                else:
-                    manual_delete(str(body.get("id") or ""))
-                    self._json(200, {"ok": True})
-            except (ValueError, TypeError) as e:
-                self._json(400, {"message": str(e)})
-            except Exception as e:
-                print(f"[manual add] {e}")
                 self._json(500, {"message": str(e)})
         elif parsed.path in ("/api/payout/create", "/api/payout/settle", "/api/payout/cancel"):
             p = urllib.parse.parse_qs(parsed.query)

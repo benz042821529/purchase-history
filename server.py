@@ -2573,7 +2573,7 @@ async function loadPending(){
     const box=document.getElementById('confirmBox');box.style.display=rows.length?'block':'none'
     const AVM={};for(const l of [PV&&PV.ready,PV&&PV.waiting,PV&&PV.notInGroup,PV&&PV.inBatch])for(const x of (l||[]))if(x.avatar)AVM[x.uid]=x.avatar
     document.getElementById('confirmList').innerHTML=rows.map(r=>{const av=AVM[r.uid]||r.avatar||'';const ini=esc((String(r.name||'?').trim()[0]||'?').toUpperCase())
-      const how=r.plan&&r.plan.type==='batch'?'<span class="chip s">ไฟล์จ่ายโร</span>':(r.method==='plus'?'<span class="chip" style="background:#efe9ff;color:#7c3aed">Roblox Plus</span>':'<span class="chip p">ส่งเองในหน้า Payouts</span>')
+      const how=r.plan&&r.plan.type==='batch'?'<span class="chip s">ไฟล์จ่ายโร</span>':(r.method==='plus'?'<span class="chip" style="background:#7c5cff;color:#fff">Roblox Plus</span>':'<span class="chip p">ส่งเองในหน้า Payouts</span>')
       return `<div class="cfm"><div class="cfmTop">${av?`<img class="cfmAv" src="${esc(av)}" alt="">`:`<div class="cfmAv cfmIni">${ini}</div>`}<div class="cfmWho"><b>${esc(r.name)}</b><small>${r.username?'@'+esc(r.username)+' · ':''}ID ${r.uid}</small></div><div class="cfmAmt">${R(r.amount)}</div></div>`+
         `<div class="cfmInfo">${how} <span>จ่ายเมื่อ ${fmtTs(r.at)}</span>${r.plan&&r.plan.type==='manual'?' · <span>ตัดยอดถึง '+esc(r.plan.to.replace('T',' ').slice(0,16))+'</span>':''}<div class="muted" style="margin-top:3px">${esc(r.why||'')}</div></div>`+
         `<div class="cfmBtns"><button class="btn green sm" onclick="confirmPay('${esc(r.key)}',true)">✓ ยืนยันตัดยอด</button><button class="btn ghost sm" onclick="confirmPay('${esc(r.key)}',false)">✗ ไม่ใช่การคืนโร</button></div></div>`}).join('')

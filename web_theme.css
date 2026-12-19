@@ -71,3 +71,10 @@ a{color:#6a4cf5}
   .tbl-wrap>table:not(#listTbl):not(#detailTbl){min-width:560px}
   .search-row{flex-wrap:wrap}.search-row input{min-width:0}
 }
+
+/* ===== ป้ายสถานะสีเข้ม อ่านง่าย แยกชัด (ทุกหน้า) ===== */
+.chip.g,.chip.s,.grp.in{background:#16a36a!important;color:#fff!important;border-color:#16a36a!important}
+.chip.o,.chip.p,.grp.wait{background:#ef9a10!important;color:#fff!important;border-color:#ef9a10!important}
+.grp.out{background:#e0455b!important;color:#fff!important;border-color:#e0455b!important}
+.chip.c{background:#fff!important;color:#6f6a85!important;border:1px dashed #b9b3cc!important}
+.chip,.grp{font-size:11px!important;padding:2px 9px!important;letter-spacing:.1px}

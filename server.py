@@ -1547,6 +1547,107 @@ def record_manual_cutoff(uid, old_cut, new_cut):
         print(f"[record_manual_cutoff {uid}] {e}")
 
 
+# ==================== (2026-12-19) ดักยอดจ่ายโรจากกลุ่มอัตโนมัติ ====================
+# สคริปต์ Tampermonkey (payout_sync.user.js) บนหน้า Creator Hub อ่าน "บันทึกกลุ่ม" (audit log: Spend Group Funds) ด้วยการล็อกอินของเจ้าของ
+# แล้วส่งมาที่ POST /api/payout/sync (ต้องใช้รหัสเว็บ) → ตรงกับคนในไฟล์จ่ายโร (ชื่อ + ยอดตรง) = กด "จ่ายแล้ว ตัดยอด" ให้เอง
+# ไม่ตรงไฟล์ (ส่งเองในหน้า Payouts) = บันทึกเข้าประวัติคืนโรอย่างเดียว ไม่เปลี่ยนวันตัดยอด · กันซ้ำด้วย id ของรายการ
+GROUP_SENDS_FILE = "group_sends.json"
+OWNER_NAMES = {"tangsan", "tungsansl"}
+SYNC_RE = __import__("re").compile(r"([^,]+?)\s*\((\d+)\)")
+
+
+def _read_group_sends():
+    f = (_gist_request("GET").get("files") or {}).get(GROUP_SENDS_FILE)
+    content = (f or {}).get("content", "").strip()
+    data = json.loads(content) if content else {}
+    return data if isinstance(data, dict) else {}
+
+
+def parse_payout_desc(desc):
+    """'one-time payout of Robux from group funds to JAA (147), KDST_OVL (92)' → [("JAA",147), ("KDST_OVL",92)]"""
+    if not isinstance(desc, str):
+        return []
+    low = desc.lower()
+    k = low.find(" to ")
+    if "payout" not in low or k < 0:
+        return []
+    return [(m.group(1).strip(), int(m.group(2))) for m in SYNC_RE.finditer(desc[k + 4:])]
+
+
+def payout_sync(entries):
+    """entries = [{id, at, desc}] จาก audit log · คืนสรุปว่าตัดยอดให้กี่คน / บันทึกเพิ่มกี่รายการ"""
+    settled, recorded, skipped = [], [], 0
+    by_name = {}
+    try:
+        for b in fetch_commission_data():
+            for nm in {(b.get("displayName") or "").lower(), (b.get("username") or "").lower()} - {""}:
+                by_name.setdefault(nm, b)
+    except Exception as e:
+        print(f"[payout_sync names] {e}")
+    with _payout_lock:
+        seen = _read_group_sends()
+        batches = _read_payouts()
+    todo = []  # (batch_id, uid)
+    new_seen = {}
+    for ent in entries[:200]:
+        eid = str(ent.get("id") or "")[:120]
+        at = int(ent.get("at") or 0)
+        items = parse_payout_desc(ent.get("desc"))
+        if not eid or not at or not items:
+            continue
+        for idx, (name, amt) in enumerate(items):
+            key = f"{eid}#{idx}"
+            if key in seen or key in new_seen:
+                skipped += 1
+                continue
+            if name.lower() in OWNER_NAMES:
+                new_seen[key] = {"skip": "owner"}
+                continue
+            # หาแถวในไฟล์จ่ายโร: ชื่อ (ชื่อแสดงหรือ username) + ยอดตรง · ไฟล์สร้างก่อนจ่าย (เผื่อเวลาคลาด 10 นาที)
+            match = None
+            for bt in reversed(batches):
+                if bt.get("status") == "cancelled" or (bt.get("created") or 0) > at + 600:
+                    continue
+                for r in bt.get("rows", []):
+                    if int(r.get("amount") or -1) == amt and name.lower() in {(r.get("name") or "").lower(), (r.get("username") or "").lower()}:
+                        match = (bt, r)
+                        break
+                if match:
+                    break
+            if match:
+                bt, r = match
+                if not r.get("settled"):
+                    todo.append((bt["id"], r["uid"]))
+                    settled.append({"name": name, "amount": amt, "batch": bt["id"]})
+                new_seen[key] = {"batch": bt["id"], "uid": r.get("uid")}
+            else:
+                b = by_name.get(name.lower()) or {}
+                rec = {"at": at, "name": b.get("displayName") or name, "username": b.get("username") or "",
+                       "uid": b.get("userId"), "amount": amt, "desc": str(ent.get("desc"))[:300]}
+                new_seen[key] = rec
+                recorded.append({"name": name, "amount": amt})
+    # ตัดยอดทีละชุด (payout_settle ล็อกเอง)
+    by_batch = {}
+    for bid, uid in todo:
+        by_batch.setdefault(bid, set()).add(uid)
+    for bid, uids in by_batch.items():
+        try:
+            payout_settle(bid, uids)
+        except Exception as e:
+            print(f"[payout_sync settle {bid}] {e}")
+    if new_seen:
+        with _payout_lock:
+            cur = _read_group_sends()
+            cur.update(new_seen)
+            # เก็บแค่ 120 วันล่าสุด
+            cutoff = time.time() - 120 * 86400
+            cur = {k: v for k, v in cur.items() if not (isinstance(v, dict) and v.get("at") and v["at"] < cutoff)}
+            _gist_request("PATCH", {"files": {GROUP_SENDS_FILE: {"content": json.dumps(cur, ensure_ascii=False)}}})
+        _cache.pop(("payHistory",), None)
+        _payout_changed()
+    return {"settled": settled, "recorded": recorded, "skipped": skipped}
+
+
 def payout_history():
     hit = cache_get(("payHistory",), 30)
     if hit is not None:
@@ -1571,6 +1672,17 @@ def payout_history():
                      "uid": m.get("uid"), "name": m.get("name"), "username": m.get("username") or "",
                      "amount": m.get("amount"), "exact": m.get("exact"), "from": m.get("from"), "to": m.get("to"),
                      "count": m.get("count"), "note": m.get("note"), "id": m.get("id"), "manual": bool(m.get("manual"))})
+    try:
+        gs = _read_group_sends()
+    except Exception as e:
+        print(f"[payout_history group_sends] {e}")
+        gs = {}
+    for k, g in gs.items():
+        if not isinstance(g, dict) or "amount" not in g:
+            continue
+        rows.append({"t": g.get("at") or 0, "method": "group", "kind": "cut", "uid": g.get("uid") or 0,
+                     "name": g.get("name"), "username": g.get("username") or "", "amount": g.get("amount"),
+                     "exact": g.get("amount"), "ref": None, "note": "ส่งเองในหน้า Payouts · ยังไม่ได้ตัดยอด"})
     rows.sort(key=lambda x: -(x.get("t") or 0))
     out = {"rows": rows, "since": min((m.get("at") or 0) for m in manual) if manual else None}
     cache_set(("payHistory",), out)
@@ -2214,6 +2326,7 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
   <div class="step"><b>2</b>ไปที่ <a href="https://create.roblox.com/dashboard/group/payouts" target="_blank" rel="noopener">Creator Hub → Payouts</a> → Send Robux → <u>Upload .csv</u> → ตรวจแล้วยืนยัน</div>
   <div class="step"><b>3</b>ส่งสำเร็จแล้ว กลับมาที่ <u>ประวัติ</u> ด้านล่าง กด <u>✓ จ่ายแล้ว ตัดยอด</u></div>
 </div>
+<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ใน Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วกด "จ่ายแล้ว ตัดยอด" ให้เองถ้าชื่อ+ยอดตรงกับไฟล์ · ส่งเองที่ไม่ตรงไฟล์จะขึ้นในประวัติคืนโร (ยังไม่ตัดยอด)</div>
 <div class="box"><h2>✅ พร้อมจ่าย <span class="muted">(ยังไม่ได้ตัดยอด · อยู่กลุ่มครบ 15 วัน · ยอดปัดเศษลง)</span></h2>
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>
@@ -2425,10 +2538,10 @@ function render(){
     return '<div class="day"><b>'+dlabel(k)+'</b><span>'+n+' คน · '+R(tot)+'</span></div><div class="list">'+rs.map(r=>{
       const chip=r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
       let det=''
-      if(r.method==='group')det='ชุดจ่าย '+esc(r.ref)
+      if(r.method==='group')det=r.ref?'ชุดจ่าย '+esc(r.ref):''
       else if(r.kind==='cut')det=(r.from?'ยอดหลัง '+fcut(r.from):'ยอดทั้งหมด')+' → '+fcut(r.to)+(r.count?' · '+r.count+' ชิ้น':'')
       else det=(r.from?fcut(r.from):'-')+' → '+(r.to?fcut(r.to):'ไม่มี')
-      if(r.note)det+=' · '+esc(r.note)
+      if(r.note)det+=(det?' · ':'')+esc(r.note)
       const a=r.kind!=='cut'?'<span style="color:#aaa3c2">-</span>':(r.amount==null?'<span style="color:#e5484d">?</span>':R(r.amount)+(r.exact!=null&&r.exact!==r.amount?'<small>('+r.exact+')</small>':''))
       return '<div class="r'+(r.kind==='cut'?'':' muted')+'">'+avatar(r)+'<div class="mid"><div class="n">'+esc(r.name||r.uid)+'</div><div class="m">'+hm(r.t)+' น.'+(r.username?' · @'+esc(r.username):'')+'</div><div class="d">ID '+r.uid+' · '+det+'</div></div><div class="right"><div class="amt">'+a+'</div>'+chip+'</div></div>'
     }).join('')+'</div>'
@@ -3437,6 +3550,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, fetch_item_details(items))
             except Exception as e:
                 self._json(500, {"message": str(e)})
+        elif parsed.path == "/api/payout/sync":
+            if not self._check_auth():
+                self._json(401, {"message": "Unauthorized"}); return
+            body = self._body(limit=300000)
+            ents = body.get("entries") if isinstance(body, dict) else None
+            if not isinstance(ents, list):
+                self._json(400, {"message": "entries?"}); return
+            try:
+                self._json(200, payout_sync(ents))
+            except Exception as e:
+                print(f"[payout sync] {e}")
+                self._json(500, {"message": str(e)})
         elif parsed.path in ("/api/payout/create", "/api/payout/settle", "/api/payout/cancel"):
             p = urllib.parse.parse_qs(parsed.query)
             if not self._check_auth():
@@ -3692,6 +3817,18 @@ class Handler(BaseHTTPRequestHandler):
             b = with_login(PAYHISTORY_HTML).replace("__VIEW_TOKEN__", VIEW_TOKEN).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html;charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if parsed.path == "/payout_sync.user.js":  # (2026-12-19) สคริปต์ Tampermonkey ดักยอดจ่ายโรจากกลุ่ม (ไม่มีข้อมูลลับในไฟล์)
+            try:
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "payout_sync.user.js"), "rb") as f:
+                    b = f.read()
+            except Exception:
+                self._json(404, {"message": "not found"}); return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript;charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)

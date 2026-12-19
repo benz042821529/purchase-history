@@ -1577,13 +1577,16 @@ def parse_payout_desc(desc):
 def payout_sync(entries):
     """entries = [{id, at, desc}] จาก audit log · คืนสรุปว่าตัดยอดให้กี่คน / บันทึกเพิ่มกี่รายการ"""
     settled, recorded, skipped = [], [], 0
-    by_name = {}
+    by_name, dup_names = {}, set()
     try:
         for b in fetch_commission_data():
             for nm in {(b.get("displayName") or "").lower(), (b.get("username") or "").lower()} - {""}:
+                if nm in by_name and by_name[nm].get("userId") != b.get("userId"):
+                    dup_names.add(nm)
                 by_name.setdefault(nm, b)
     except Exception as e:
         print(f"[payout_sync names] {e}")
+    manual_cuts = {}  # uid -> (at, amount, rec)
     with _payout_lock:
         seen = _read_group_sends()
         batches = _read_payouts()
@@ -1625,7 +1628,48 @@ def payout_sync(entries):
                 rec = {"at": at, "name": b.get("displayName") or name, "username": b.get("username") or "",
                        "uid": b.get("userId"), "amount": amt, "desc": str(ent.get("desc"))[:300]}
                 new_seen[key] = rec
+                # (2026-12-19) ส่งเองในหน้า Payouts (ไม่ได้สร้างไฟล์) → ตัดยอดให้ด้วย ถ้ารู้ตัวคนแน่นอน และยอดที่ส่ง ≥ ยอดค้าง ณ เวลาที่จ่าย
+                if not b or name.lower() in dup_names:
+                    rec["cut"] = "no"; rec["why"] = "ไม่รู้ว่าเป็นใคร (ชื่อไม่ตรงหรือซ้ำกัน)"
+                else:
+                    manual_cuts.setdefault(b["userId"], []).append((at, amt, rec))
                 recorded.append({"name": name, "amount": amt})
+    # (2026-12-19) ส่งเอง → คิดยอดค้าง ณ เวลาที่จ่าย (หลังวันตัดยอดเดิม) แล้วตัดยอดถึงเวลานั้น ถ้าจ่ายครบ (ปัดลงแบบไฟล์จ่ายโร)
+    if manual_cuts:
+        cur_cuts = load_cutoffs()
+        updates = {}
+        for uid, lst in manual_cuts.items():
+            for at, amt, rec in sorted(lst, key=lambda x: x[0]):
+                old_cut = updates.get(uid) or cur_cuts.get(str(uid))
+                from_ts = cutoff_from_ts(old_cut)
+                if from_ts and at < from_ts:
+                    rec["cut"] = "no"; rec["why"] = "ตัดยอดไว้ถึงหลังเวลาที่จ่ายแล้ว"
+                    continue
+                ents = fetch_history(uid, from_ts=from_ts or None, to_ts=at)
+                if ents is None:
+                    rec["cut"] = "no"; rec["why"] = "ดึงรายการซื้อไม่สำเร็จ"
+                    continue
+                base = sum((e.get("p") or 0) for e in ents if entry_earns_commission(e))
+                owed = buyer_share(round(base * COMMISSION_RATE, 2))
+                rec["owed"] = owed
+                if amt + 0.0001 >= math.floor(owed):
+                    to_str = datetime.datetime.fromtimestamp(at, TZ_TH).strftime("%Y-%m-%dT%H:%M:%S")
+                    updates[uid] = to_str
+                    rec["cut"] = "yes"; rec["to"] = to_str
+                    settled.append({"name": rec["name"], "amount": amt, "batch": None})
+                else:
+                    rec["cut"] = "no"; rec["why"] = f"จ่ายน้อยกว่ายอดค้าง ({owed})"
+        if updates:
+            try:
+                save_cutoffs_bulk(updates)
+                _cache.pop(("commission",), None)
+            except Exception as e:
+                print(f"[payout_sync manual cut] {e}")
+                for lst in manual_cuts.values():
+                    for _, _, rec in lst:
+                        if rec.get("cut") == "yes":
+                            rec["cut"] = "no"; rec["why"] = "บันทึกวันตัดยอดไม่สำเร็จ"
+        recorded[:] = [r for r in recorded if not any(x.get("name") == r["name"] and x.get("amount") == r["amount"] and x.get("batch") is None for x in settled)]
     # ตัดยอดทีละชุด (payout_settle ล็อกเอง)
     by_batch = {}
     for bid, uid in todo:
@@ -1682,7 +1726,9 @@ def payout_history():
             continue
         rows.append({"t": g.get("at") or 0, "method": "group", "kind": "cut", "uid": g.get("uid") or 0,
                      "name": g.get("name"), "username": g.get("username") or "", "amount": g.get("amount"),
-                     "exact": g.get("amount"), "ref": None, "note": "ส่งเองในหน้า Payouts · ยังไม่ได้ตัดยอด"})
+                     "exact": g.get("amount"), "ref": None,
+                     "note": ("ส่งเองในหน้า Payouts · ตัดยอดให้แล้ว" if g.get("cut") == "yes"
+                              else "ส่งเองในหน้า Payouts · ยังไม่ได้ตัดยอด" + (f" ({g.get('why')})" if g.get("why") else ""))})
     rows.sort(key=lambda x: -(x.get("t") or 0))
     out = {"rows": rows, "since": min((m.get("at") or 0) for m in manual) if manual else None}
     cache_set(("payHistory",), out)
@@ -2326,7 +2372,7 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
   <div class="step"><b>2</b>ไปที่ <a href="https://create.roblox.com/dashboard/group/payouts" target="_blank" rel="noopener">Creator Hub → Payouts</a> → Send Robux → <u>Upload .csv</u> → ตรวจแล้วยืนยัน</div>
   <div class="step"><b>3</b>ส่งสำเร็จแล้ว กลับมาที่ <u>ประวัติ</u> ด้านล่าง กด <u>✓ จ่ายแล้ว ตัดยอด</u></div>
 </div>
-<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วกด "จ่ายแล้ว ตัดยอด" ให้เองถ้าชื่อ+ยอดตรงกับไฟล์ · ส่งเองที่ไม่ตรงไฟล์จะขึ้นในประวัติคืนโร (ยังไม่ตัดยอด)</div>
+<div class="box" style="padding:12px 16px;font-size:13px;line-height:1.6">🤖 <b>ตัดยอดอัตโนมัติ:</b> ติดตั้ง <a href="/payout_sync.user.js" target="_blank" rel="noopener">สคริปต์ดักยอดจ่ายโร</a> ในแอป <a href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">Userscripts</a> (ฟรี สำหรับ Safari) หรือ Tampermonkey (ครั้งเดียว) แล้วเปิดหน้า Creator Hub → Payouts ค้างไว้หลังกดส่งโร · เว็บจะเห็นรายการจ่ายจากบันทึกกลุ่ม แล้วกด "จ่ายแล้ว ตัดยอด" ให้เองถ้าชื่อ+ยอดตรงกับไฟล์ · กด Send Robux ส่งเอง (ไม่มีไฟล์) = ตัดยอดให้ด้วยถ้ายอดที่ส่งครบตามยอดค้าง ณ เวลาที่จ่าย · ไม่ครบ/ไม่รู้ว่าใคร = บันทึกในประวัติคืนโรอย่างเดียว</div>
 <div class="box"><h2>✅ พร้อมจ่าย <span class="muted">(ยังไม่ได้ตัดยอด · อยู่กลุ่มครบ 15 วัน · ยอดปัดเศษลง)</span></h2>
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>

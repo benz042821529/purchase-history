@@ -1737,7 +1737,7 @@ def plus_limit_view():
     if extra and now - rec.get("updatedAt", now) < 30 * 86400:
         used30 += extra
     used24 = sum(a for t, a in sends if t > now - 86400)
-    releases = [{"at": t + 30 * 86400, "amount": a} for t, a in win][:8]
+    releases = [{"at": t + 30 * 86400, "amount": a} for t, a in win][:300]
     left30, left24 = max(0, PLUS_MONTH - used30), max(0, PLUS_DAY - used24)
     return {"has": True, "updatedAt": rec.get("updatedAt"), "monthLimit": PLUS_MONTH, "dayLimit": PLUS_DAY,
             "used30": used30, "left30": left30, "used24": used24, "left24": left24,

@@ -2261,7 +2261,7 @@ details summary{cursor:pointer;color:#4f8ef7;font-size:12px;margin-top:8px}
   <div id="ready"></div>
   <div class="row"><button class="btn" id="createBtn" onclick="createBatch()">⬇️ สร้างไฟล์จ่ายโร (.csv)</button><span class="muted" id="selInfo"></span></div>
 </div>
-<div class="box"><h2>📜 ประวัติการจ่าย <a id="allHistLink" href="#" target="_blank" rel="noopener" style="float:right;font-size:12px;font-weight:700;color:#c77700;text-decoration:none">ดูประวัติคืนโรทั้งหมด (กลุ่ม + Plus) →</a></h2><div id="history"></div></div>
+<div class="box"><h2>📜 ประวัติการจ่าย <a id="allHistLink" href="#" target="_blank" rel="noopener" style="float:right;font-size:12px;font-weight:700;color:#c77700;text-decoration:none">ดูประวัติคืนโรทั้งหมด (กลุ่ม + ตัดยอดรายคน) →</a></h2><div id="history"></div></div>
 <div class="box"><h2>⏳ ยังจ่ายไม่ได้</h2><div id="waiting"></div></div>
 </div>
 <script>
@@ -2389,27 +2389,27 @@ a.back{float:right;padding:8px 14px;background:#fff;border:1.5px solid #e4e6ef;b
 </style></head><body><div class="wrap">
 <a class="back" href="#" id="backLink">← หน้าค่าคอม</a><a class="back" href="#" id="payLink">💸 หน้าจ่ายโร</a>
 <h1>📜 ประวัติคืนโร</h1>
-<div class="sub">รวมทุกครั้งที่คืนโรให้ลูกค้า เรียงจากล่าสุด · 🟢 ผ่านกลุ่ม = จ่ายจากหน้าจ่ายโร (Payouts ของกลุ่ม) · 🟣 Plus/ตัดยอดเอง = ตั้งวันตัดยอดทีละคนในหน้าค่าคอม</div>
+<div class="sub">รวมทุกครั้งที่คืนโรให้ลูกค้า เรียงจากล่าสุด · 🟢 ผ่านกลุ่ม = จ่ายจากหน้าจ่ายโร (Payouts ของกลุ่ม) · 🟣 ตัดยอดรายคน = ตั้งวันตัดยอดทีละคนในหน้าค่าคอม (จ่ายผ่าน Plus หรือโรกลุ่มก็ได้)</div>
 <div class="note" id="sinceNote" style="display:none"></div>
 <div class="status" id="status">กำลังโหลด...</div>
 <div class="cards">
   <div class="card b"><div class="v" id="cAll">-</div><div class="l">คืนโรทั้งหมด</div></div>
   <div class="card g"><div class="v" id="cGroup">-</div><div class="l">ผ่านกลุ่ม</div></div>
-  <div class="card p"><div class="v" id="cPlus">-</div><div class="l">Plus / ตัดยอดเอง</div></div>
+  <div class="card p"><div class="v" id="cPlus">-</div><div class="l">ตัดยอดรายคน</div></div>
   <div class="card o"><div class="v" id="cMonth">-</div><div class="l">เดือนนี้</div></div>
 </div>
 <div class="bar">
   <input id="q" placeholder="🔍 ค้นหาชื่อ / @username / ID" oninput="render()">
   <button class="fbtn on" data-f="all" onclick="setF('all')">ทั้งหมด</button>
   <button class="fbtn" data-f="group" onclick="setF('group')">ผ่านกลุ่ม</button>
-  <button class="fbtn" data-f="plus" onclick="setF('plus')">Plus / ตัดยอดเอง</button>
+  <button class="fbtn" data-f="plus" onclick="setF('plus')">ตัดยอดรายคน</button>
 </div>
-<details class="box" style="padding:12px 16px" id="addBox"><summary style="cursor:pointer;font-weight:700;font-size:14px">➕ เพิ่มรายการคืนโร Plus ย้อนหลัง (ตัดยอดไปก่อนเว็บเริ่มจด)</summary>
+<details class="box" style="padding:12px 16px" id="addBox"><summary style="cursor:pointer;font-weight:700;font-size:14px">➕ เพิ่มรายการตัดยอดรายคนย้อนหลัง (ตัดยอดไปก่อนเว็บเริ่มจด)</summary>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">
 <label style="font-size:12px;color:#777">User ID<br><input id="aUid" inputmode="numeric" style="padding:9px;border:1.5px solid #e4e6ef;border-radius:9px;width:150px"></label>
 <label style="font-size:12px;color:#777">ยอดที่คืน (R$)<br><input id="aAmt" inputmode="decimal" style="padding:9px;border:1.5px solid #e4e6ef;border-radius:9px;width:110px"></label>
 <label style="font-size:12px;color:#777">วันเวลาที่ตัดยอด<br><input id="aAt" type="datetime-local" style="padding:8px;border:1.5px solid #e4e6ef;border-radius:9px"></label>
-<label style="font-size:12px;color:#777;flex:1;min-width:140px">หมายเหตุ<br><input id="aNote" placeholder="เช่น จ่ายผ่าน Plus" style="padding:9px;border:1.5px solid #e4e6ef;border-radius:9px;width:100%"></label>
+<label style="font-size:12px;color:#777;flex:1;min-width:140px">หมายเหตุ<br><input id="aNote" placeholder="เช่น จ่ายผ่าน Plus / โรกลุ่ม" style="padding:9px;border:1.5px solid #e4e6ef;border-radius:9px;width:100%"></label>
 <button class="fbtn on" onclick="addRow()">บันทึก</button></div>
 <div style="font-size:11px;color:#999;margin-top:6px">ไม่เปลี่ยนวันตัดยอดในหน้าค่าคอม · แค่เพิ่มเข้าประวัติ · ลบได้ (ปุ่ม 🗑 ท้ายรายการที่เพิ่มเอง)</div></details>
 <div class="box" id="list"></div>
@@ -2439,7 +2439,7 @@ function render(){
   el.innerHTML=order.map(k=>{
     const rs=days[k],tot=rs.reduce((a,r)=>a+amtOf(r),0),n=rs.filter(r=>r.kind==='cut').length
     return '<div class="day">'+dlabel(k)+'<span>'+n+' รายการ · '+R(tot)+'</span></div>'+rs.map(r=>{
-      const chip=r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">Plus/ตัดยอดเอง</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
+      const chip=r.method==='group'?'<span class="chip group">ผ่านกลุ่ม</span>':(r.kind==='cut'?'<span class="chip plus">ตัดยอดรายคน</span>':'<span class="chip back">'+(r.kind==='clear'?'ล้างวันตัดยอด':'ถอยวันตัดยอด')+'</span>')
       let det=''
       if(r.method==='group')det='ชุด '+esc(r.ref)
       else if(r.manual)det='ตัดยอด '+fcut(r.to)
@@ -2465,7 +2465,7 @@ async function load(){
     document.getElementById('cMonth').textContent=R(sum(r=>dkey(r.t).slice(0,7)===mk))
     const sn=document.getElementById('sinceNote')
     sn.style.display='block'
-    sn.textContent=j.since&&!ROWS.every(r=>r.method==='group'||r.manual)?('ตัดยอดเองทีละคน (Plus) เริ่มจดตั้งแต่ '+dlabel(dkey(j.since))+' · ก่อนหน้านั้นเว็บไม่ได้เก็บยอดไว้'):'ตัดยอดเองทีละคน (Plus) จะเริ่มขึ้นในหน้านี้ตั้งแต่ครั้งต่อไปที่ตั้งวันตัดยอด · ก่อนหน้านี้เว็บไม่ได้เก็บยอดไว้'
+    sn.textContent=j.since&&!ROWS.every(r=>r.method==='group'||r.manual)?('ตัดยอดรายคน เริ่มจดตั้งแต่ '+dlabel(dkey(j.since))+' · ก่อนหน้านั้นเว็บไม่ได้เก็บยอดไว้'):'ตัดยอดรายคน จะเริ่มขึ้นในหน้านี้ตั้งแต่ครั้งต่อไปที่ตั้งวันตัดยอด · ก่อนหน้านี้เว็บไม่ได้เก็บยอดไว้'
     document.getElementById('status').textContent=''
     render()
   }catch(e){document.getElementById('status').className='status err';document.getElementById('status').textContent='โหลดไม่สำเร็จ: '+e.message}
